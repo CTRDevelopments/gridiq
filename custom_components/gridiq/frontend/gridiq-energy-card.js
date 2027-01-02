@@ -3664,6 +3664,43 @@ export function registerEnergyCard(shared) {
         .gvis-mode-btn { background: var(--giq-surf-2); border-color: var(--giq-bdr-1); color: var(--giq-text-mid); }
         .gvis-mode-btn.active { background: var(--giq-surf-3); color: var(--giq-ink); border-color: var(--giq-bdr-2); }
         .ov-banner-sub { color: var(--giq-text-mid); }
+        /* Forward-Scheduled Deferrable Appliances (Native GridIQ Styling — Learning Editor & Agenda Strip) */
+        .def-card { padding: 12px 14px; border-radius: 12px; background: var(--giq-surf-2); border: 1px solid var(--giq-bdr-1); margin-bottom: 10px; font-family: inherit; }
+        .def-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+        .def-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+        .def-title { font-size: 13px; font-weight: 700; color: var(--giq-ink); letter-spacing: 0.01em; }
+        .def-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: var(--giq-surf-3); color: var(--giq-text-mid); border: 1px solid var(--giq-bdr-1); }
+        .def-badge.learned { background: rgba(34, 197, 94, 0.14); color: var(--giq-green-txt); border-color: rgba(34, 197, 94, 0.34); }
+        .def-badge.custom { background: rgba(245, 158, 11, 0.14); color: var(--giq-amber-txt); border-color: rgba(245, 158, 11, 0.34); }
+        .def-badge.event { background: rgba(34, 197, 94, 0.14); color: var(--giq-green-txt); border-color: rgba(34, 197, 94, 0.32); }
+        .def-badge.running { background: rgba(56, 189, 248, 0.16); color: var(--giq-cyan-txt); border-color: rgba(56, 189, 248, 0.38); }
+        .def-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+        .def-select { font-family: inherit; font-size: 11.5px; font-weight: 600; padding: 5px 24px 5px 10px; border-radius: 999px; background: var(--giq-surf-1); color: var(--giq-ink); border: 1px solid var(--giq-bdr-2); cursor: pointer; outline: none; width: auto; min-width: 0; }
+        .def-select:hover, .def-select:focus { border-color: rgba(56, 189, 248, 0.55); }
+        .def-btn, .pill-btn { font-family: inherit; font-size: 11.5px; font-weight: 600; line-height: 1.2; padding: 6px 12px; border-radius: 999px; background: var(--giq-surf-1); color: var(--giq-ink); border: 1px solid var(--giq-bdr-2); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease; white-space: nowrap; }
+        .def-btn:hover, .pill-btn:hover { background: var(--giq-surf-3); border-color: var(--giq-ink); }
+        .def-btn:active { transform: scale(0.98); }
+        .def-btn.primary { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: var(--giq-cyan-txt); }
+        .def-btn.primary:hover { background: rgba(56, 189, 248, 0.26); border-color: rgba(56, 189, 248, 0.72); }
+        .def-btn.cancel { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.42); color: var(--giq-amber-txt); }
+        .def-btn.cancel:hover { background: rgba(245, 158, 11, 0.24); }
+        .def-meta { font-size: 11px; color: var(--giq-text-mid); margin-bottom: 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+        .def-meta strong { color: var(--giq-ink); font-weight: 600; }
+        .def-bar-grid { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 2px; }
+        .def-bar-col { flex: 1; min-width: 34px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+        .def-bar-track { position: relative; width: 100%; height: 58px; display: flex; align-items: flex-end; justify-content: center; background: var(--giq-surf-1); border: 1px solid var(--giq-bdr-1); border-radius: 7px; overflow: hidden; }
+        .def-bar-preset { position: absolute; bottom: 0; left: 2px; right: 2px; border: 1px dashed rgba(148, 163, 184, 0.45); border-bottom: none; border-radius: 4px 4px 0 0; pointer-events: none; }
+        .def-bar-fill { width: 72%; opacity: 0.88; border-radius: 4px 4px 0 0; transition: height 0.2s ease; }
+        .def-bar-inp { font-family: inherit; width: 100%; max-width: 48px; font-size: 10.5px; font-weight: 600; padding: 3px 2px; text-align: center; background: var(--giq-surf-1); color: var(--giq-ink); border: 1px solid var(--giq-bdr-1); border-radius: 6px; outline: none; box-sizing: border-box; -moz-appearance: textfield; }
+        .def-bar-inp:focus { border-color: rgba(56, 189, 248, 0.6); }
+        .def-bar-lbl { font-size: 9.5px; color: var(--giq-text-mid); font-weight: 500; }
+        .def-agenda-strip { margin: 12px 0; padding: 11px 14px; border-radius: 12px; background: var(--giq-surf-1); border: 1px solid var(--giq-bdr-1); font-family: inherit; }
+        .def-agenda-hd { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+        .def-agenda-title { font-size: 11.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--giq-text-mid); }
+        .def-agenda-list { display: flex; flex-direction: column; gap: 6px; }
+        .def-agenda-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 7px 10px; border-radius: 9px; background: var(--giq-surf-2); border: 1px solid var(--giq-bdr-1); }
+        .def-agenda-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--giq-text-mid); }
+        .def-agenda-info strong { color: var(--giq-ink); }
 `;
     }
 
@@ -11341,12 +11378,48 @@ export function registerEnergyCard(shared) {
           </table>
         </div>
 
+        ${this._renderAgendaDeferrableStrip()}
+
         ${this._getOffGridMeta().enabled ? '' : this._renderRatesTab(true)}
         ${this._renderPlanExplainerDrawer()}
         ${this._renderDecisionTimelineDrawer()}
         ${this._renderFlexibilityDrawer()}
         ${this._renderEnergyPaceDrawer()}
       `;
+    }
+
+    _renderAgendaDeferrableStrip() {
+      const defMeta = (this._wsMeta && this._wsMeta.deferrable_appliances) || null;
+      const defApps = (defMeta && Array.isArray(defMeta.appliances)) ? defMeta.appliances : [];
+      if (!defApps.length) return '';
+      const queuedCnt = defApps.filter((a) => a.scheduled).length;
+      const rowsHtml = defApps.map((a) => {
+        const winTxt = a.window_label || ((a.earliest_start === a.latest_finish || (a.earliest_start === '00:00' && a.latest_finish === '23:59')) ? 'Anytime (24h)' : `${a.earliest_start}–${a.latest_finish}`);
+        const costTxt = `Est. ${Number(a.est_cost_p || 0).toFixed(0)}p${Number(a.savings_p || 0) > 0 ? ` (saves ~${Number(a.savings_p).toFixed(0)}p)` : ''}`;
+        const pillHtml = a.running
+          ? `<span class="def-badge running">Running</span>`
+          : (a.queued
+            ? `<button type="button" class="def-btn cancel" data-def-cancel="${this._escHtml(a.slot_id)}">Cancel Queue</button>`
+            : (a.recurring || a.ready_state === true
+              ? `<span class="def-badge learned">Auto-Scheduled</span>`
+              : `<button type="button" class="def-btn primary" data-def-queue="${this._escHtml(a.slot_id)}">Queue (${this._escHtml(a.best_start_label || '—')})</button>`));
+        return `<div class="def-agenda-row">
+          <div class="def-agenda-info">
+            <strong>${this._escHtml(a.name)}</strong>
+            <span class="def-badge">${this._escHtml(a.status)}</span>
+            ${a.event_tag ? `<span class="def-badge event">⚡ ${this._escHtml(a.event_tag)}</span>` : ''}
+            <span>${this._escHtml(winTxt)} · ${this._escHtml(costTxt)}</span>
+          </div>
+          <div class="def-actions">${pillHtml}</div>
+        </div>`;
+      }).join('');
+      return `<div class="def-agenda-strip">
+        <div class="def-agenda-hd">
+          <span class="def-agenda-title">Scheduled Appliances (${queuedCnt}/${defApps.length} Active)</span>
+          <button type="button" class="def-btn" data-def-open-learning>Edit 15m Profiles →</button>
+        </div>
+        <div class="def-agenda-list">${rowsHtml}</div>
+      </div>`;
     }
 
     _renderPenceStepper({ key, label, valueGbp, colorClass, unit, maxP, stepBtn }) {
@@ -13099,43 +13172,54 @@ export function registerEnergyCard(shared) {
           const srcLbl = p.active_source === 'learned'
             ? `Learned (${p.learned_cycles} cycle${p.learned_cycles === 1 ? '' : 's'})`
             : (p.active_source === 'custom' ? 'Custom Edited' : 'Built-In Preset');
+          const winTxt = a.window_label || ((a.earliest_start === a.latest_finish || (a.earliest_start === '00:00' && a.latest_finish === '23:59')) ? 'Anytime (24h)' : `${a.earliest_start}–${a.latest_finish}`);
+          const srcCls = p.active_source === 'learned' ? 'learned' : (p.active_source === 'custom' ? 'custom' : '');
           const barsHtml = activeSteps.map((val, idx) => {
             const pctH = Math.max(4, Math.min(100, Math.round((val / maxKwh) * 100)));
             const preV = presetSteps[idx] != null ? Number(presetSteps[idx]) : 0;
             const preH = Math.max(0, Math.min(100, Math.round((preV / maxKwh) * 100)));
             const kwVal = (Number(val) * 4).toFixed(2);
-            const mLbl = `${idx * 15}m`;
-            return `<div style="flex:1;min-width:14px;display:flex;flex-direction:column;align-items:center;gap:2px;" title="${mLbl}: ${kwVal} kW (${Number(val).toFixed(2)} kWh)">
-              <div style="position:relative;width:100%;height:56px;display:flex;align-items:flex-end;justify-content:center;background:rgba(255,255,255,0.03);border-radius:4px;">
-                ${preH > 0 ? `<div style="position:absolute;bottom:0;left:1px;right:1px;height:${preH}%;border:1px dashed rgba(148,163,184,0.45);border-bottom:none;border-radius:3px 3px 0 0;pointer-events:none;"></div>` : ''}
-                <div style="width:76%;height:${pctH}%;background:${p.active_source === 'learned' ? 'var(--giq-green-txt)' : (p.active_source === 'custom' ? 'var(--giq-amber-txt)' : 'var(--giq-cyan-txt)')};opacity:0.85;border-radius:3px 3px 0 0;"></div>
+            const mins = idx * 15;
+            const mLbl = mins % 60 === 0 ? `${mins / 60}h` : `${mins}m`;
+            const fillColor = p.active_source === 'learned' ? 'var(--giq-green-txt)' : (p.active_source === 'custom' ? 'var(--giq-amber-txt)' : 'var(--giq-cyan-txt)');
+            return `<div class="def-bar-col" title="${mins}m–${mins + 15}m: ${kwVal} kW (${Number(val).toFixed(2)} kWh)">
+              <div class="def-bar-track">
+                ${preH > 0 ? `<div class="def-bar-preset" style="height:${preH}%;"></div>` : ''}
+                <div class="def-bar-fill" style="height:${pctH}%;background:${fillColor};"></div>
               </div>
-              <input type="number" step="0.05" min="0" max="4" value="${Number(val).toFixed(2)}" data-def-bar-slot="${this._escHtml(a.slot_id)}" data-def-bar-idx="${idx}" style="width:100%;max-width:44px;font-size:9.5px;padding:1px 2px;text-align:center;background:var(--giq-surf-1);color:var(--giq-ink);border:1px solid var(--giq-bdr-1);border-radius:4px;" />
+              <input class="def-bar-inp" type="number" step="0.05" min="0" max="4" value="${Number(val).toFixed(2)}" data-def-bar-slot="${this._escHtml(a.slot_id)}" data-def-bar-idx="${idx}" />
+              <span class="def-bar-lbl">${mLbl}</span>
             </div>`;
           }).join('');
-          return `<div style="padding:10px 12px;border-radius:10px;background:var(--giq-surf-2);border:1px solid var(--giq-bdr-1);margin-bottom:8px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-              <div>
-                <strong style="font-size:12.5px;color:var(--giq-ink);">${this._escHtml(a.name)}</strong>
-                <span style="font-size:11px;color:var(--giq-text-mid);margin-left:6px;">${this._escHtml(srcLbl)} · ${Number(p.total_kwh || 0).toFixed(2)} kWh · ${(Number(p.duration_min || 0) / 60).toFixed(2)}h</span>
+          return `<div class="def-card">
+            <div class="def-head">
+              <div class="def-title-row">
+                <span class="def-title">${this._escHtml(a.name)}</span>
+                <span class="def-badge ${srcCls}">${this._escHtml(srcLbl)}</span>
+                <span class="def-badge">${Number(p.total_kwh || 0).toFixed(2)} kWh · ${(Number(p.duration_min || 0) / 60).toFixed(2)}h</span>
               </div>
-              <div style="display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap;">
-                <select class="ctrl-select" style="font-size:11px;padding:3px 6px;height:auto;" data-def-mode-slot="${this._escHtml(a.slot_id)}">
+              <div class="def-actions">
+                <select class="def-select" data-def-mode-slot="${this._escHtml(a.slot_id)}">
                   <option value="auto" ${p.profile_mode === 'auto' ? 'selected' : ''}>Auto (Learned)</option>
                   <option value="preset" ${p.profile_mode === 'preset' ? 'selected' : ''}>Preset</option>
                   <option value="custom" ${p.profile_mode === 'custom' ? 'selected' : ''}>Custom</option>
                 </select>
                 ${a.queued
-                  ? `<button type="button" class="pill-btn" data-def-cancel="${this._escHtml(a.slot_id)}">Cancel Queue</button>`
-                  : `<button type="button" class="pill-btn" style="background:rgba(56,189,248,0.16);border-color:rgba(56,189,248,0.4);color:var(--giq-cyan-txt);" data-def-queue="${this._escHtml(a.slot_id)}">Queue Next (${this._escHtml(a.best_start_label || '—')})</button>`}
-                <button type="button" class="pill-btn" data-def-save-bars="${this._escHtml(a.slot_id)}">Save Curve</button>
-                ${Number(p.learned_cycles || 0) > 0 ? `<button type="button" class="pill-btn" data-def-reset="${this._escHtml(a.slot_id)}">Reset Learned</button>` : ''}
+                  ? `<button type="button" class="def-btn cancel" data-def-cancel="${this._escHtml(a.slot_id)}">Cancel Queue</button>`
+                  : `<button type="button" class="def-btn primary" data-def-queue="${this._escHtml(a.slot_id)}">Queue Next (${this._escHtml(a.best_start_label || '—')})</button>`}
+                <button type="button" class="def-btn" data-def-save-bars="${this._escHtml(a.slot_id)}">Save Curve</button>
+                ${Number(p.learned_cycles || 0) > 0 ? `<button type="button" class="def-btn" data-def-reset="${this._escHtml(a.slot_id)}">Reset Learned</button>` : ''}
               </div>
             </div>
-            <div style="font-size:10.5px;color:var(--giq-text-mid);margin-bottom:6px;">
-              Window ${this._escHtml(a.earliest_start)}–${this._escHtml(a.latest_finish)} · <strong>${this._escHtml(a.status)}</strong>${a.event_tag ? ` · <span style="color:var(--giq-green-txt);font-weight:700;">⚡ ${this._escHtml(a.event_tag)}</span>` : ''}${Number(a.savings_p || 0) > 0 ? ` · Est. ${Number(a.est_cost_p || 0).toFixed(0)}p (saves ~${Number(a.savings_p).toFixed(0)}p vs now)` : ''} · Dashed outline = preset, boxes below = editable 15-min kWh
+            <div class="def-meta">
+              <span>${this._escHtml(winTxt)}</span>
+              <span>·</span>
+              <strong>${this._escHtml(a.status)}</strong>
+              ${a.event_tag ? `<span class="def-badge event">⚡ ${this._escHtml(a.event_tag)}</span>` : ''}
+              <span>· Est. ${Number(a.est_cost_p || 0).toFixed(0)}p${Number(a.savings_p || 0) > 0 ? ` (saves ~${Number(a.savings_p).toFixed(0)}p vs now)` : ''}</span>
+              <span>· Dashed = preset · Edit 15m kWh below</span>
             </div>
-            <div style="display:flex;gap:4px;overflow-x:auto;padding-bottom:2px;" data-def-bars-wrap="${this._escHtml(a.slot_id)}">${barsHtml}</div>
+            <div class="def-bar-grid" data-def-bars-wrap="${this._escHtml(a.slot_id)}">${barsHtml}</div>
           </div>`;
         }).join('');
         defAccHtml = wrapLearnAcc(
@@ -13614,6 +13698,12 @@ export function registerEnergyCard(shared) {
       });
 
 
+      bodyEl.querySelectorAll('[data-def-open-learning]').forEach((btn) => btn.addEventListener('click', () => {
+        this._ctrlSections = Object.assign({}, this._ctrlSections || {}, { appliances: true });
+        this._activeTab = 'learning';
+        this._lastWatchedSig = '';
+        this._render();
+      }));
       bodyEl.querySelectorAll('[data-def-queue]').forEach((btn) => btn.addEventListener('click', async () => {
         const sid = btn.dataset.defQueue || '';
         if (!sid || !this._hass) return;

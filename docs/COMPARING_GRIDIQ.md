@@ -2,7 +2,7 @@
 
 > **Docs Navigation:** [Overview](../README.md) · [Quick-Start Guide](QUICK_START.md) · **Comparing GridIQ (this page)** · [Migrating to GridIQ](MIGRATING_TO_GRIDIQ.md) · [Full User Guide](USER_GUIDE.md) · [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md)
 
-Every home energy optimization tool makes real engineering trade-offs. Below is an honest side-by-side matrix of what **GridIQ (`v0.9.0-beta.11`)** does today — including areas where **Predbat**, **EMHASS**, or **evcc** currently have capabilities GridIQ has not yet built.
+Every home energy optimization tool makes real engineering trade-offs. Below is an honest side-by-side matrix of what **GridIQ (`v0.9.0-beta.12`)** does today — including areas where **Predbat**, **EMHASS**, or **evcc** currently have capabilities GridIQ has not yet built.
 
 ---
 
@@ -32,7 +32,7 @@ Every home energy optimization tool makes real engineering trade-offs. Below is 
 
 ## Key Engineering Trade-Offs at a Glance
 
-* **Time-Step Resolution:** Predbat simulates at 5-minute steps with a C++ heuristic search kernel; GridIQ solves an exact backwards-induction Dynamic Programming (DP) policy at **30-minute** (UK) or **15-minute** (EU) tariff settlement resolution (lightweight enough to run smoothly on a Raspberry Pi), paired with a real-time dispatcher and sub-second listeners for grid outages, phase overloads, and rate arrivals.
+* **Time-Step Resolution & Execution Cadence:** Predbat simulates at 5-minute steps with a C++ heuristic search kernel; GridIQ solves an exact backwards-induction Dynamic Programming (DP) policy at **30-minute** (UK) or **15-minute** (EU) billing settlement resolution (lightweight enough to run smoothly on a Raspberry Pi). Live execution runs much faster than the planning slots: a **clock-aligned 5-minute dispatch tick** (`:00:05`, `:05:05`, …) adjusts inverter charge/export rates, Smart Loads, billing, and battery/appliance learning; a **30-second EV loop** modulates wallbox amps; a **10-minute Flexibility/Axle poll** catches short-notice VPP events; a **15-minute MPC loop** tunes heat pumps; and **sub-second event listeners** handle grid outages, `PhaseAssist` main-fuse overloads, EV plug events, Miele/Home Connect ready triggers, and rate arrivals.
 * **Local-First Hardware Coverage:** GridIQ covers **25 inverter & battery adapters** through local Home Assistant integrations (Modbus/GX/LAN/MQTT), **13 EV wallbox adapters**, **12 EV vehicle brand adapters**, and **20 audited heat pump profiles**. See the [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md) for per-brand setup details.
 * **Zero-YAML & Hardware Safety:** Every setup step, dual-battery pairing, dual-wallbox layout, and safety commissioning check lives inside native Home Assistant UI flows — backed by Shadow Mode paper-trading, 3-way user-edit reconciliation, and clean Stop/Unload baseline restore.
 * **Active Roadmap Priorities:** PV clipping / solar-provenance charts, and expiring hardware hold timers on supported inverters.

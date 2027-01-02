@@ -1311,9 +1311,13 @@
       },
       "deferrable_appliances": {
         "title": "Forward-Scheduled Deferrable Appliances (1–4)",
-        "description": "Select an appliance slot to configure its 15-minute preset, optional Shelly power sensor for passive cycle learning, per-machine window, execution mode, and push notifications.",
-        "data": {
-          "appliance_slot": "Select Appliance Slot"
+        "description": "Click any slot below to add or edit its 15-minute profile, optional Shelly power sensor, Miele/Home Connect start trigger, window, and notifications.\n\n{slots_summary}",
+        "menu_options": {
+          "deferrable_appliance_1": "Appliance 1 — Add / Edit",
+          "deferrable_appliance_2": "Appliance 2 — Add / Edit",
+          "deferrable_appliance_3": "Appliance 3 — Add / Edit",
+          "deferrable_appliance_4": "Appliance 4 — Add / Edit",
+          "section_saved": "Done — Save or Return to Menu"
         }
       },
       "deferrable_appliance_edit": {
@@ -1383,17 +1387,17 @@
         },
         "data_description": {
           "def_app1_power_entity": "Map a Shelly Plug / PM Mini power sensor so GridIQ passively learns this machine's real 15-minute power curve and never cuts power mid-cycle.",
-          "def_app1_earliest_start": "Per-machine earliest start time in 24h HH:MM (e.g. 22:00 for overnight dishwasher or 07:00 for washing machine).",
-          "def_app1_latest_finish": "Per-machine latest finish deadline in 24h HH:MM (supports overnight wrap such as 22:00 → 07:00).",
+          "def_app1_earliest_start": "Per-machine earliest start time in 24h HH:MM (e.g. 22:00 overnight or 07:00 daytime). Use 00:00 → 00:00 for Anytime (24h / no time restriction).",
+          "def_app1_latest_finish": "Per-machine latest finish deadline in 24h HH:MM (supports overnight wrap such as 22:00 → 07:00). Use 00:00 → 00:00 for Anytime (24h / no time restriction).",
           "def_app2_power_entity": "Map a Shelly Plug / PM Mini power sensor so GridIQ passively learns this machine's real 15-minute power curve and never cuts power mid-cycle.",
-          "def_app2_earliest_start": "Per-machine earliest start time in 24h HH:MM (e.g. 22:00 for overnight dishwasher or 07:00 for washing machine).",
-          "def_app2_latest_finish": "Per-machine latest finish deadline in 24h HH:MM (supports overnight wrap such as 22:00 → 07:00).",
+          "def_app2_earliest_start": "Per-machine earliest start time in 24h HH:MM (e.g. 22:00 overnight or 07:00 daytime). Use 00:00 → 00:00 for Anytime (24h / no time restriction).",
+          "def_app2_latest_finish": "Per-machine latest finish deadline in 24h HH:MM (supports overnight wrap such as 22:00 → 07:00). Use 00:00 → 00:00 for Anytime (24h / no time restriction).",
           "def_app3_power_entity": "Map a Shelly Plug / PM Mini power sensor so GridIQ passively learns this machine's real 15-minute power curve and never cuts power mid-cycle.",
-          "def_app3_earliest_start": "Per-machine earliest start time in 24h HH:MM (e.g. 22:00 for overnight dishwasher or 07:00 for washing machine).",
-          "def_app3_latest_finish": "Per-machine latest finish deadline in 24h HH:MM (supports overnight wrap such as 22:00 → 07:00).",
+          "def_app3_earliest_start": "Per-machine earliest start time in 24h HH:MM (e.g. 22:00 overnight or 07:00 daytime). Use 00:00 → 00:00 for Anytime (24h / no time restriction).",
+          "def_app3_latest_finish": "Per-machine latest finish deadline in 24h HH:MM (supports overnight wrap such as 22:00 → 07:00). Use 00:00 → 00:00 for Anytime (24h / no time restriction).",
           "def_app4_power_entity": "Map a Shelly Plug / PM Mini power sensor so GridIQ passively learns this machine's real 15-minute power curve and never cuts power mid-cycle.",
-          "def_app4_earliest_start": "Per-machine earliest start time in 24h HH:MM (e.g. 22:00 for overnight dishwasher or 07:00 for washing machine).",
-          "def_app4_latest_finish": "Per-machine latest finish deadline in 24h HH:MM (supports overnight wrap such as 22:00 → 07:00)."
+          "def_app4_earliest_start": "Per-machine earliest start time in 24h HH:MM (e.g. 22:00 overnight or 07:00 daytime). Use 00:00 → 00:00 for Anytime (24h / no time restriction).",
+          "def_app4_latest_finish": "Per-machine latest finish deadline in 24h HH:MM (supports overnight wrap such as 22:00 → 07:00). Use 00:00 → 00:00 for Anytime (24h / no time restriction)."
         }
       }
     }

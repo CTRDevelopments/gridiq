@@ -6007,30 +6007,47 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_deferrable_appliances(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Select which Forward-Scheduled Appliance slot (1–4) to configure."""
+        """One-click native menu for Forward-Scheduled Appliance slots (1–4)."""
         current = self._current_config()
-        if user_input is not None:
-            chosen = str(user_input.get("appliance_slot") or "done")
-            if chosen == "done":
-                return await self.async_step_section_saved()
-            self._editing_def_slot = int(chosen)
-            return await self.async_step_deferrable_appliance_edit()
-        slot_opts = []
+        summary_lines = []
         for n in (1, 2, 3, 4):
             nm = str(current.get(f"def_app{n}_name") or "").strip()
-            lbl = f"Appliance {n}: {nm}" if nm else f"Appliance {n} (Not Configured — Click to Add)"
-            slot_opts.append({"value": str(n), "label": lbl})
-        slot_opts.append({"value": "done", "label": "Done — Return to Menu"})
-        return self.async_show_form(
+            summary_lines.append(f"• Slot {n}: {nm}" if nm else f"• Slot {n}: (empty)")
+        return self.async_show_menu(
             step_id="deferrable_appliances",
-            data_schema=vol.Schema(
-                {
-                    vol.Required("appliance_slot", default="1"): selector.SelectSelector(
-                        selector.SelectSelectorConfig(options=slot_opts, mode=selector.SelectSelectorMode.LIST)
-                    )
-                }
-            ),
+            menu_options=[
+                "deferrable_appliance_1",
+                "deferrable_appliance_2",
+                "deferrable_appliance_3",
+                "deferrable_appliance_4",
+                "section_saved",
+            ],
+            description_placeholders={"slots_summary": "\n".join(summary_lines)},
         )
+
+    async def async_step_deferrable_appliance_1(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        self._editing_def_slot = 1
+        return await self.async_step_deferrable_appliance_edit(user_input)
+
+    async def async_step_deferrable_appliance_2(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        self._editing_def_slot = 2
+        return await self.async_step_deferrable_appliance_edit(user_input)
+
+    async def async_step_deferrable_appliance_3(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        self._editing_def_slot = 3
+        return await self.async_step_deferrable_appliance_edit(user_input)
+
+    async def async_step_deferrable_appliance_4(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        self._editing_def_slot = 4
+        return await self.async_step_deferrable_appliance_edit(user_input)
 
     async def async_step_deferrable_appliance_edit(
         self, user_input: dict[str, Any] | None = None

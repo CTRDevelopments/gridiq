@@ -578,6 +578,7 @@ def schedule_deferrable_appliances(
     flex_export_bonus_p_slots: list[float] | None = None,
     supports_smart_slots: bool = False,
     flex_event_labels: list[str] | None = None,
+    is_three_phase: bool = False,
 ) -> dict[str, Any]:
     """Find optimal 15-minute start slots for all active/queued deferrable appliances across 48h.
 
@@ -665,22 +666,29 @@ def schedule_deferrable_appliances(
         e_min = _hhmm_to_min(app.earliest_start)
         l_min = _hhmm_to_min(app.latest_finish)
 
-        def _marginal_step_cost_p(q_idx: int, step_kwh: float) -> float:
+        def _marginal_step_cash_p(q_idx: int, step_kwh: float) -> float:
+            """True marginal electricity cost in pence (NEVER includes virtual fuse-stagger penalty)."""
             rem_solar = max(0.0, sol_192[q_idx] - (base_192[q_idx] + scheduled_add_192[q_idx]))
             from_solar = min(step_kwh, rem_solar)
             from_grid = max(0.0, step_kwh - from_solar)
             solar_cost = from_solar * min(imp_192[q_idx], exp_192[q_idx])
             grid_cost = from_grid * imp_192[q_idx]
+            return solar_cost + grid_cost
+
+        def _marginal_step_score_p(q_idx: int, step_kwh: float) -> float:
+            """Optimizer ranking score (true cash cost + virtual PhaseAssist stagger penalty)."""
+            cash_p = _marginal_step_cash_p(q_idx, step_kwh)
             fuse_pen = 0.0
             if fuse_soft_phase_kw is not None and fuse_soft_phase_kw > 0.5:
-                step_kw = step_kwh * 4.0
-                ph_base_kw = (base_192[q_idx] * 4.0) + phase_extra_kw_192.get(app.phase, [0.0] * 192)[q_idx]
+                ph_div = 3.0 if is_three_phase else 1.0
+                step_kw = (step_kwh * 4.0) / (3.0 if (is_three_phase and app.phase == SMART_LOAD_PHASE_ALL) else 1.0)
+                ph_base_kw = ((base_192[q_idx] * 4.0) / ph_div) + phase_extra_kw_192.get(app.phase, [0.0] * 192)[q_idx]
                 if (ph_base_kw + step_kw) > fuse_soft_phase_kw * 0.90:
                     fuse_pen = 25.0 * step_kwh
-            return solar_cost + grid_cost + fuse_pen
+            return cash_p + fuse_pen
 
         run_now_cost_p = sum(
-            _marginal_step_cost_p(min(191, cur_q + j), steps[j]) for j in range(n_steps)
+            _marginal_step_cash_p(min(191, cur_q + j), steps[j]) for j in range(n_steps)
         )
 
         horizon_end = min(192, cur_q + 96)
@@ -693,12 +701,12 @@ def schedule_deferrable_appliances(
             for q_idx in range(cur_q, horizon_end):
                 slot_dt = start_naive + datetime.timedelta(minutes=15 * q_idx)
                 if _is_15m_step_in_window(slot_dt, e_min, l_min):
-                    elig.append((_marginal_step_cost_p(q_idx, avg_step_kwh), q_idx))
+                    elig.append((_marginal_step_score_p(q_idx, avg_step_kwh), q_idx))
             elig.sort(key=lambda item: (item[0], item[1]))
             picked = sorted(q_idx for _, q_idx in elig[:n_steps])
             if len(picked) == n_steps:
                 chosen_indices = picked
-                best_cost_p = sum(_marginal_step_cost_p(q_idx, avg_step_kwh) for q_idx in picked)
+                best_cost_p = sum(_marginal_step_cash_p(q_idx, avg_step_kwh) for q_idx in picked)
         else:
             best_start_q: int | None = None
             best_val = 1e18
@@ -711,13 +719,15 @@ def schedule_deferrable_appliances(
                         break
                 if not ok_win:
                     continue
-                c_p = sum(_marginal_step_cost_p(cand_q + j, steps[j]) for j in range(n_steps))
+                c_p = sum(_marginal_step_score_p(cand_q + j, steps[j]) for j in range(n_steps))
                 if c_p < best_val - 0.05:
                     best_val = c_p
                     best_start_q = cand_q
             if best_start_q is not None:
                 chosen_indices = [best_start_q + j for j in range(n_steps)]
-                best_cost_p = best_val
+                best_cost_p = sum(
+                    _marginal_step_cash_p(best_start_q + j, steps[j]) for j in range(n_steps)
+                )
 
         best_start_dt = (
             start_naive + datetime.timedelta(minutes=15 * chosen_indices[0])
@@ -804,6 +814,11 @@ def schedule_deferrable_appliances(
                 "phase": app.phase,
                 "earliest_start": app.earliest_start,
                 "latest_finish": app.latest_finish,
+                "window_label": (
+                    "Anytime (24h)"
+                    if (e_min == l_min or (e_min == 0 and l_min >= 1435))
+                    else f"{app.earliest_start}–{app.latest_finish}"
+                ),
                 "recurring": app.recurring,
                 "queued": is_manual_queued,
                 "scheduled": bool(should_schedule and chosen_indices),

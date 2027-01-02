@@ -618,6 +618,28 @@ GridIQ is engineered so it never leaves your hardware or settings in an unexpect
 
 ---
 
+## 11b. Execution Cadence & Forward-Scheduled Deferrable Appliances
+
+### How Often GridIQ Updates (Execution Cadence)
+GridIQ separates **48-hour planning resolution** (exact 30-minute UK or 15-minute EU billing slots) from **live control responsiveness**:
+
+| Loop / Trigger | Cadence | What It Does |
+| :--- | :--- | :--- |
+| **Safety & Event Listeners** | Sub-second | Utility grid outage protection, `PhaseAssist` main-fuse overload protection, EV plug/power state changes, Miele/Home Connect `Remote-Start Ready` triggers, and tariff/SoC drift replans |
+| **EV Solar & Amp Modulation** | Every 30 seconds | Smoothly adjusts wallbox amps to track live solar surplus and phase headroom |
+| **Live Dispatcher & Billing** | Every 5 minutes (`:00:05`, `:05:05`, …) | Re-evaluates Gentle off-peak charge rates, hold/export targets, Smart Loads, metered billing, and passive battery/appliance learning |
+| **Flexibility / Axle VPP Poll** | Every 10 minutes | Checks Axle Energy VPP short-notice events and Octoplus auto-join retries |
+| **Heat Pump Thermal MPC** | Every 15 minutes | Updates local heat pump flow/curve/SG Ready targets |
+| **48-Hour DP Planner** | Scheduled + event-driven | Re-solves at `00:01`, post-off-peak, `11:36`, `16:08`/`16:30` (Agile publication), `18:00`, pre-off-peak, and immediately whenever rates arrive, SoC drifts, or an appliance is queued |
+
+### Forward-Scheduled Deferrable Appliances (15-Min Profiles)
+Configure up to **4 appliances** under **Configure → Smart Loads → Forward-Scheduled Appliances (1–4)** using a 1-click slot menu:
+* **15-Minute Profiles & Passive Shelly Learning:** Pick from **11 built-in 15-minute presets** (dishwasher, washing machine, tumble dryer, dehumidifier, pool pump, hot tub, or custom), map an optional **Shelly / smart plug power sensor** to passively learn your machine's true 15-minute curve, or edit any 15-minute bar directly under **Energy → Learning → Scheduled Appliance Profiles (15-Min)**.
+* **Per-Machine Windows & Event Alignment:** Set per-machine `Earliest Start` → `Latest Finish` hours (enter **`00:00` → `00:00`** for **Anytime (24h)**). GridIQ aligns heavy heating spikes into cheap off-peak blocks, **IOG Smart Charge slots**, and **Free Electricity / Power Up** hours while steering clear of **Axle VPP / Saving Session** export payouts.
+* **1-Tap Queueing & Hands-Free Triggers:** Queue/cancel on-demand appliances right from the **Agenda** tab's **Scheduled Appliances** strip, or map a Miele/Home Connect **`Remote-Start Ready`** sensor (such as Miele `Mobile start`) for instant hands-free scheduling and auto-start.
+
+---
+
 ## 12. Actions / Services
 
 ### Standard Services

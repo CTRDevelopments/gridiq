@@ -2890,6 +2890,7 @@ async def async_run_simulation(
             flex_export_bonus_p_slots=flex_export_bonus_p_horizon,
             supports_smart_slots=bool(active_rates.supports_smart_slots),
             flex_event_labels=flex_event_labels,
+            is_three_phase=bool(getattr(coordinator, "is_three_phase", False)),
         )
         _def_adds = _def_res.get("load_add_slots") or []
         for idx_d in range(min(num_slots, len(_def_adds))):

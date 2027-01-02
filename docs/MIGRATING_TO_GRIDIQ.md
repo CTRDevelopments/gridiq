@@ -1,6 +1,6 @@
 # Migrating to GridIQ (from Predbat, EMHASS & evcc)
 
-> **Last updated for:** GridIQ `v0.9.0-beta.11`  
+> **Last updated for:** GridIQ `v0.9.0-beta.12`  
 > **Living guide:** This document is maintained alongside every GridIQ release so Predbat users always have an accurate, honest, and up-to-date comparison and migration walkthrough.
 
 Predbat is a pioneering, widely used home battery optimizer for Home Assistant, and it continues to evolve quickly (with its standalone Home Assistant Add-on, redesigned web UI, LoadML forecasting, and direct cloud inverter APIs). If you are curious about trying **GridIQ**—whether to move to a zero-YAML native Home Assistant integration, let the optimizer learn your home's physics automatically, or coordinate your battery together with a **heat pump, EV wallbox, main-fuse PhaseAssist, smart loads, and grid outage protection**—you can test GridIQ **side-by-side in read-only Shadow Mode** without stopping Predbat or changing a single inverter setting.
@@ -45,7 +45,7 @@ GridIQ is safe to install and run while Predbat stays in full control of your in
 2. **Run the Setup Wizard** (**Settings → Devices & services → Add integration → GridIQ**):
    - Auto-discovery reuses the exact same Home Assistant inverter, Solcast/solar forecast, and Octopus/EDF/E.ON/dynamic tariff entities you already have installed—nothing needs to be re-paired or duplicated.
 3. **Leave Shadow Mode ON (Read-Only Default):**
-   - While Shadow Mode is enabled, GridIQ reads live telemetry, runs its 48-hour Stochastic DP optimizer every 5 minutes, learns your home's load and battery physics, and logs paper-traded **Shadow Savings**—**without sending any write commands to your inverter, heat pump, or EV charger**.
+   - While Shadow Mode is enabled, GridIQ reads live telemetry, evaluates its live dispatcher and billing on a **5-minute clock-aligned tick** alongside scheduled and event-driven 48-hour Stochastic DP replans, learns your home's load and battery physics, and logs paper-traded **Shadow Savings**—**without sending any write commands to your inverter, heat pump, or EV charger**.
 4. **Compare Side-by-Side for 3–7 Days:**
    - Open **GridIQ Energy → Agenda** to inspect the 48-hour SoC trajectory, **P10–P90 Confidence Band**, **Import & Export Rates Curve**, and **Verified Savings & Daily Score Ledger**.
    - Open **GridIQ Energy → Learning** to watch your **Battery Health**, **Household Load Learning**, and **3D Sky Obstruction Map** populate passively.

@@ -1824,6 +1824,24 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
+        # Instant state listener for deferrable appliance Remote-Start Ready sensors (e.g. Miele Mobile start)
+        def_ready_eids = [
+            eid
+            for eid in (
+                self.get_entity_id("def_app1_ready_entity"),
+                self.get_entity_id("def_app2_ready_entity"),
+                self.get_entity_id("def_app3_ready_entity"),
+                self.get_entity_id("def_app4_ready_entity"),
+            )
+            if eid
+        ]
+        if def_ready_eids:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, def_ready_eids, self._handle_deferrable_ready_trigger
+                )
+            )
+
         # 10-minute Grid Flexibility poll (Axle VPP short-notice & Octoplus auto-join retry)
         self._unsubs.append(
             async_track_time_interval(
@@ -2147,6 +2165,34 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if old_state is not None and old_state.state == new_state.state:
             return
         self.hass.async_create_task(self.async_run_ev_controller())
+
+    @callback
+    def _handle_deferrable_ready_trigger(self, event: Event) -> None:
+        """Immediately replan & notify when a Miele/Home Connect Remote-Start Ready sensor flips ON."""
+        old_state = event.data.get("old_state")
+        new_state = event.data.get("new_state")
+        if new_state is None:
+            return
+        old_v = str(old_state.state).strip().lower() if old_state is not None else ""
+        new_v = str(new_state.state).strip().lower()
+        if old_v == new_v:
+            return
+        self.hass.async_create_task(self._async_handle_deferrable_ready_change(new_v))
+
+    async def _async_handle_deferrable_ready_change(self, new_state_low: str) -> None:
+        try:
+            await self.async_run_tariff_simulation()
+            if new_state_low in ("on", "true", "ready", "enabled"):
+                from .engines.deferrable_loads import async_execute_deferrable_appliances
+                from .engines.load_forecaster import get_shadow_mode_status
+
+                await async_execute_deferrable_appliances(
+                    self,
+                    shadow_active=bool(get_shadow_mode_status(self).get("active", False)),
+                )
+            self.async_set_updated_data(self.data)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("GridIQ deferrable ready-sensor replan skipped: %s", err)
 
     @callback
     def _handle_ev_tick(self, now: datetime.datetime) -> None:
