@@ -54,15 +54,31 @@ export function registerCompactCard(shared) {
     evCarDefault: `${_assetsBase}ev-car-default.webp${_assetsQs}`,
     evCarTaycan: `${_assetsBase}ev-car-taycan.webp${_assetsQs}`,
     evCarModel3: `${_assetsBase}ev-car-model3.webp${_assetsQs}`,
+    evCarModely: `${_assetsBase}ev-car-modely.webp${_assetsQs}`,
     evCarMini: `${_assetsBase}ev-car-mini.webp${_assetsQs}`,
+    evCarId4: `${_assetsBase}ev-car-id4.webp${_assetsQs}`,
+    evCarEv6: `${_assetsBase}ev-car-ev6.webp${_assetsQs}`,
+    evCarMg4: `${_assetsBase}ev-car-mg4.webp${_assetsQs}`,
+    evCarPolestar2: `${_assetsBase}ev-car-polestar2.webp${_assetsQs}`,
+    evCarEx30: `${_assetsBase}ev-car-ex30.webp${_assetsQs}`,
+    evCarRenault5: `${_assetsBase}ev-car-renault5.webp${_assetsQs}`,
+    evCarIoniq5: `${_assetsBase}ev-car-ioniq5.webp${_assetsQs}`,
   };
 
   function _resolveCompactEvCarAsset(vehName) {
     const probe = String(vehName || '').trim().toLowerCase();
     if (!probe || probe.includes('guest') || probe.includes('unknown')) return COMPACT_ASSET_URLS.evCarDefault;
     if (probe.includes('taycan') || probe.includes('porsche')) return COMPACT_ASSET_URLS.evCarTaycan;
+    if (probe.includes('model y') || probe.includes('modely')) return COMPACT_ASSET_URLS.evCarModely;
     if (probe.includes('model 3') || probe.includes('model3') || probe.includes('tesla')) return COMPACT_ASSET_URLS.evCarModel3;
     if ((probe.includes('mini') || probe.includes('cooper')) && !probe.includes('bmw')) return COMPACT_ASSET_URLS.evCarMini;
+    if (probe.includes('id.4') || probe.includes('id4') || probe.includes('id 4') || probe.includes('id.3') || probe.includes('id3') || probe.includes('id.5') || probe.includes('volkswagen')) return COMPACT_ASSET_URLS.evCarId4;
+    if (probe.includes('ioniq 5') || probe.includes('ioniq5') || probe.includes('ionic 5') || probe.includes('ionic5') || probe.includes('hyundai')) return COMPACT_ASSET_URLS.evCarIoniq5;
+    if (probe.includes('ev6') || probe.includes('ev 6') || probe.includes('kia')) return COMPACT_ASSET_URLS.evCarEv6;
+    if (probe.includes('mg4') || probe.includes('mg 4') || probe.includes('saic')) return COMPACT_ASSET_URLS.evCarMg4;
+    if (probe.includes('polestar')) return COMPACT_ASSET_URLS.evCarPolestar2;
+    if (probe.includes('ex30') || probe.includes('ex 30') || probe.includes('volvo')) return COMPACT_ASSET_URLS.evCarEx30;
+    if (probe.includes('renault 5') || probe.includes('renault5') || probe.includes('r5') || probe.includes('renault')) return COMPACT_ASSET_URLS.evCarRenault5;
     return COMPACT_ASSET_URLS.evCarDefault;
   }
 

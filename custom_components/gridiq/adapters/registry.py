@@ -139,6 +139,12 @@ from .vehicles.mini_bmw import MiniBMWVehicleAdapter
 from .vehicles.porsche import PorscheVehicleAdapter
 from .vehicles.skoda import SkodaVehicleAdapter
 from .vehicles.tesla import TeslaVehicleAdapter
+from .vehicles.kia_hyundai import KiaHyundaiVehicleAdapter
+from .vehicles.vw_id import VolkswagenIDVehicleAdapter
+from .vehicles.renault import RenaultVehicleAdapter
+from .vehicles.volvo import VolvoVehicleAdapter
+from .vehicles.polestar import PolestarVehicleAdapter
+from .vehicles.mg_saic import MGSAICVehicleAdapter
 
 # Ordered lists control dropdown presentation order in Setup Wizard & Options Flow.
 # Zero-touch integrations appear first; generic / advisory fallbacks always appear last.
@@ -192,6 +198,12 @@ _VEHICLE_ADAPTERS: tuple[BaseVehicleAdapter, ...] = (
     MiniBMWVehicleAdapter(),
     AudiVehicleAdapter(),
     SkodaVehicleAdapter(),
+    KiaHyundaiVehicleAdapter(),
+    VolkswagenIDVehicleAdapter(),
+    RenaultVehicleAdapter(),
+    VolvoVehicleAdapter(),
+    PolestarVehicleAdapter(),
+    MGSAICVehicleAdapter(),
     GenericEVVehicleAdapter(),
 )
 

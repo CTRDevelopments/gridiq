@@ -37,6 +37,12 @@ VEHICLE_ADAPTER_PORSCHE = "porsche"
 VEHICLE_ADAPTER_MINI_BMW = "mini_bmw"
 VEHICLE_ADAPTER_AUDI = "audi"
 VEHICLE_ADAPTER_SKODA = "skoda"
+VEHICLE_ADAPTER_KIA_HYUNDAI = "kia_hyundai"
+VEHICLE_ADAPTER_VW_ID = "vw_id"
+VEHICLE_ADAPTER_RENAULT = "renault"
+VEHICLE_ADAPTER_VOLVO = "volvo"
+VEHICLE_ADAPTER_POLESTAR = "polestar"
+VEHICLE_ADAPTER_MG_SAIC = "mg_saic"
 VEHICLE_ADAPTER_GENERIC = "generic_ev"
 
 # Normalized per-vehicle config keys (used by adapters, ev_engine, and future subentries)

@@ -3133,7 +3133,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             if offpeak_charge_mode == "gentle" and caps.supports_direct_charge_kw:
                 if hold_hrs > 0.0 and now >= bulk_end:
                     in_balancing_hold = True
+                    coordinator._gentle_offpeak_latched_full = False
                 elif now >= bulk_end:
+                    coordinator._gentle_offpeak_latched_full = False
                     if current_soc_pct >= (snapped_target_soc - 0.5):
                         in_finish_hold = True
                 elif current_soc_pct < (snapped_target_soc - 0.5):
@@ -3159,10 +3161,18 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         total_ac_load_kw = house_kw_now + ev_power_kw
                     else:
                         total_ac_load_kw = max(house_kw_now, ev_power_kw)
+                    # Hysteresis + final-15m finish lock prevents Gentle <-> Full-Rate ping-pong near bulk_end
+                    gentle_latched_full = bool(
+                        getattr(coordinator, "_gentle_offpeak_latched_full", False)
+                    )
+                    enter_ratio = 0.78 if gentle_latched_full else 0.90
+                    in_final_finish_sprint = rem_bulk_hrs <= 0.25
                     if (
-                        tapered_min_hrs < rem_bulk_hrs * 0.90
+                        not in_final_finish_sprint
+                        and tapered_min_hrs < rem_bulk_hrs * enter_ratio
                         and batt_ac_kw < eff_max_chg_kw_now * 0.88
                     ):
+                        coordinator._gentle_offpeak_latched_full = False
                         batt_ac_kw_planned = round(batt_ac_kw, 2)
                         desired_grid_kw = (
                             (batt_ac_kw + total_ac_load_kw)
@@ -3180,10 +3190,14 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                             ),
                             2,
                         )
+                    else:
+                        coordinator._gentle_offpeak_latched_full = True
             elif offpeak_charge_mode == "jit":
                 if hold_hrs > 0.0 and now >= bulk_end:
                     in_balancing_hold = True
+                    coordinator._gentle_offpeak_latched_full = False
                 elif now >= bulk_end:
+                    coordinator._gentle_offpeak_latched_full = False
                     if current_soc_pct >= (snapped_target_soc - 0.5):
                         in_finish_hold = True
                 elif current_soc_pct < (snapped_target_soc - 0.5):

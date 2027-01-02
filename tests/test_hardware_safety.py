@@ -1557,21 +1557,21 @@ def test_soc_temp_7x6_rate_curves_bilinear_and_passive_learning(
     assert get_effective_charge_kw(coord, 50.0, temp_c=-2.5) == 0.0
     assert 3.0 <= get_effective_discharge_kw(coord, 60.0, temp_c=-2.5) <= 3.6
 
-    # Warm (22.5 °C): full 10 kW at 62.5% SoC, tapered to 5.2 kW at 92.5%, 2.2 kW at 97.5%
+    # Warm (22.5 °C): full 10 kW at 62.5% SoC, modern LFP taper to 9.4 kW (87.5%), 8.2 kW (92.5%), 5.0 kW (97.5%)
     assert get_effective_charge_kw(coord, 62.5, temp_c=22.5) == 10.0
-    assert get_effective_charge_kw(coord, 87.5, temp_c=22.5) == 8.2
-    assert get_effective_charge_kw(coord, 92.5, temp_c=22.5) == 5.2
-    assert get_effective_charge_kw(coord, 97.5, temp_c=22.5) == 2.2
+    assert get_effective_charge_kw(coord, 87.5, temp_c=22.5) == 9.4
+    assert get_effective_charge_kw(coord, 92.5, temp_c=22.5) == 8.2
+    assert get_effective_charge_kw(coord, 97.5, temp_c=22.5) == 5.0
 
-    # Bilinear interpolation between 92.5% (5.2 kW) and 97.5% (2.2 kW) at 95.0% -> 3.7 kW
-    assert get_effective_charge_kw(coord, 95.0, temp_c=22.5) == 3.7
+    # Bilinear interpolation between 92.5% (8.2 kW) and 97.5% (5.0 kW) at 95.0% -> 6.6 kW
+    assert get_effective_charge_kw(coord, 95.0, temp_c=22.5) == 6.6
 
-    # Tapered charge duration 80% -> 100% takes >1.5x longer than linear full-rate math
+    # Tapered charge duration 80% -> 100% takes noticeably longer than linear full-rate math
     taper_hrs = estimate_tapered_charge_hours(
         80.0, 100.0, 40.0, 0.90, chg_grid, temp_c=22.5, fallback_max_kw=10.0
     )
     linear_hrs = ((0.20 * 40.0) / 0.90) / 10.0
-    assert taper_hrs > linear_hrs * 1.5
+    assert taper_hrs > linear_hrs * 1.15
 
     # Passive learning: gentle throttled charge at 3 kW in 20-50% must NOT pull down 10 kW ceiling
     coord.data["target_export_attrs"] = {
@@ -11112,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.9.0-beta.7"
+    assert manifest["version"] == VERSION == "0.9.0-beta.8"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11280,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.7"
+    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.8"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11311,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.9.0-beta.7"
+    assert report.bundle_version == "0.9.0-beta.8"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11321,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.7"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.8"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.9.0-beta.7"
+    assert wrapped_report.bundle_version == "0.9.0-beta.8"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.9.0-beta.7"
+    assert sample_report.bundle_version == "0.9.0-beta.8"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-533%20passing" in rm_txt
+    assert "pytest-539%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-533%20passing" in rm_txt
+    assert "pytest-539%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-533%20passing" in rm_txt
+    assert "pytest-539%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-533%20passing" in rm_txt
+    assert "pytest-539%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-533%20passing" in rm_txt
+    assert "pytest-539%20passing" in rm_txt
 
 
 # =============================================================================
@@ -21339,7 +21339,7 @@ def test_beta86_energy_card_no_stray_commas_and_valid_learning_watch_properties(
 def test_beta87_moving_from_predbat_guide_exists_linked_and_current() -> None:
     """Verify docs/MOVING_FROM_PREDBAT.md exists, is linked from README.md, and covers Shadow Mode, Stochastic DP & cutover."""
     root_dir = Path(__file__).resolve().parents[1]
-    guide_p = root_dir / "docs" / "MOVING_FROM_PREDBAT.md"
+    guide_p = root_dir / "docs" / "MIGRATING_TO_GRIDIQ.md"
     assert guide_p.exists()
     guide_txt = guide_p.read_text(encoding="utf-8")
     for token in (
@@ -21355,7 +21355,7 @@ def test_beta87_moving_from_predbat_guide_exists_linked_and_current() -> None:
         assert token in guide_txt, f"Missing {token!r} in docs/MOVING_FROM_PREDBAT.md"
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "docs/MOVING_FROM_PREDBAT.md" in rm_txt
+    assert "docs/MIGRATING_TO_GRIDIQ.md" in rm_txt
 
 
 def test_beta87_energy_savings_deeplink_and_thermal_tab_alignment() -> None:
@@ -21389,7 +21389,7 @@ def test_beta88_final_docs_sweep_new_screenshots_and_jargon_free_predbat_guide()
 
     root_dir = Path(__file__).resolve().parents[1]
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+    mv_txt = (root_dir / "docs" / "MIGRATING_TO_GRIDIQ.md").read_text(encoding="utf-8")
 
     for img in (
         "solar-pv-strings.png",
@@ -21414,7 +21414,7 @@ def test_beta88_final_docs_sweep_new_screenshots_and_jargon_free_predbat_guide()
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
     refs = set()
-    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md", "docs/MOVING_FROM_PREDBAT.md"):
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md", "docs/MIGRATING_TO_GRIDIQ.md", "docs/COMPARING_GRIDIQ.md"):
         dtxt = (root_dir / d).read_text(encoding="utf-8")
         for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
             if not r.startswith("http"):
@@ -21696,13 +21696,13 @@ def test_beta89_docs_predbat_guide_images_and_badge_parity() -> None:
     """Verify Predbat guide reflects Dual EV built-in, all docs images remain linked, and README badge matches pytest count."""
     import re
     root_dir = Path(__file__).resolve().parents[1]
-    mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+    mv_txt = (root_dir / "docs" / "MIGRATING_TO_GRIDIQ.md").read_text(encoding="utf-8")
     assert "Dual Simultaneous EV Wallboxes (Built-In" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
     refs = set()
-    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md", "docs/MOVING_FROM_PREDBAT.md"):
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md", "docs/MIGRATING_TO_GRIDIQ.md", "docs/COMPARING_GRIDIQ.md"):
         dtxt = (root_dir / d).read_text(encoding="utf-8")
         for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
             if not r.startswith("http"):
@@ -22124,15 +22124,15 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     import re
     root_dir = Path(__file__).resolve().parents[1]
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+    mv_txt = (root_dir / "docs" / "MIGRATING_TO_GRIDIQ.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.9.0-beta.7" in mv_txt
+    assert "v0.9.0-beta.8" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
     refs = set()
-    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md", "docs/MOVING_FROM_PREDBAT.md"):
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md", "docs/MIGRATING_TO_GRIDIQ.md", "docs/COMPARING_GRIDIQ.md"):
         dtxt = (root_dir / d).read_text(encoding="utf-8")
         for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
             if not r.startswith("http"):
@@ -22273,13 +22273,13 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     ug = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
     qs = (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
     rm = (root_dir / "README.md").read_text(encoding="utf-8")
-    mv = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+    mv = (root_dir / "docs" / "COMPARING_GRIDIQ.md").read_text(encoding="utf-8")
 
     assert "sensor.sigen_plant_grid_connection_status" in hg
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.9.0-beta.7" in mv
+    assert "v0.9.0-beta.8" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -27491,7 +27491,7 @@ def test_v090_beta5_compact_card_horizontal_battery_layout_soc_color_dual_ev_and
 def test_v090_beta5_docs_honest_competitor_matrix_and_ev_artwork_keywords() -> None:
     """MOVING_FROM_PREDBAT.md contains honest full capability matrix (GridIQ vs Predbat vs EMHASS vs evcc) and USER_GUIDE.md documents exact vehicle name keywords for 3D EV artwork."""
     root_dir = Path(__file__).resolve().parents[1]
-    mv = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+    mv = (root_dir / "docs" / "COMPARING_GRIDIQ.md").read_text(encoding="utf-8")
     ug = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
 
     assert "Full Honest Capability Comparison" in mv
@@ -28172,7 +28172,7 @@ def test_v090_beta7_docs_and_readme_badge_parity() -> None:
     import re
     root_dir = Path(__file__).resolve().parents[1]
     hw = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
-    mv = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+    mv = (root_dir / "docs" / "COMPARING_GRIDIQ.md").read_text(encoding="utf-8")
     rm = (root_dir / "README.md").read_text(encoding="utf-8")
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
 
@@ -28182,3 +28182,260 @@ def test_v090_beta7_docs_and_readme_badge_parity() -> None:
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm
     assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# V0.9.0-BETA.8: 6 NEW EV VEHICLE ADAPTERS (KIA/HYUNDAI, VW ID, RENAULT, VOLVO,
+#                POLESTAR, MG/SAIC) + 8 NEW OPTION B 3D EV MODELS (16 WEBP) +
+#                SIGENERGY MIN-SOC / LFP TAPER / GENTLE HYSTERESIS FIXES +
+#                COMPARING_GRIDIQ.MD & MIGRATING_TO_GRIDIQ.MD DOCS REFACTOR
+# =============================================================================
+
+
+def test_v090_beta8_six_new_vehicle_adapters_registered_and_discoverable(fake_hass: Any) -> None:
+    """Kia/Hyundai, VW ID, Renault, Volvo, Polestar, and MG/SAIC vehicle adapters are registered (12 total) and auto-discover live HA entities."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.registry import get_vehicle_adapter, list_vehicle_adapters
+    from custom_components.gridiq.adapters.vehicles.base_vehicle import (
+        CONF_VEHICLE_PLUGGED_ENTITY,
+        CONF_VEHICLE_SOC_ENTITY,
+        VEHICLE_ADAPTER_KIA_HYUNDAI,
+        VEHICLE_ADAPTER_MG_SAIC,
+        VEHICLE_ADAPTER_POLESTAR,
+        VEHICLE_ADAPTER_RENAULT,
+        VEHICLE_ADAPTER_VOLVO,
+        VEHICLE_ADAPTER_VW_ID,
+    )
+
+    all_ids = {a.adapter_id for a in list_vehicle_adapters()}
+    assert len(all_ids) == 12
+    for aid in (
+        VEHICLE_ADAPTER_KIA_HYUNDAI,
+        VEHICLE_ADAPTER_VW_ID,
+        VEHICLE_ADAPTER_RENAULT,
+        VEHICLE_ADAPTER_VOLVO,
+        VEHICLE_ADAPTER_POLESTAR,
+        VEHICLE_ADAPTER_MG_SAIC,
+    ):
+        assert aid in all_ids
+
+    ent_reg = er.async_get(fake_hass)
+
+    def _reg(eid: str, platform: str, state: str, dev_id: str, dc: str | None = None) -> None:
+        attrs = {"device_class": dc} if dc else {}
+        fake_hass.states.set(eid, state, attrs)
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".")[0], platform=platform,
+            unique_id=eid, disabled=False, disabled_by=None, device_id=dev_id,
+            original_name=eid, name=None, device_class=dc, original_device_class=dc,
+            unit_of_measurement="%" if dc == "battery" else None,
+        )
+
+    _reg("binary_sensor.ev6_ev_battery_plug", "kia_uvo", "on", "d_kia")
+    _reg("sensor.ev6_ev_battery_level", "kia_uvo", "64", "d_kia", "battery")
+    d_kia = get_vehicle_adapter(VEHICLE_ADAPTER_KIA_HYUNDAI).discover(fake_hass)
+    assert len(d_kia) == 1 and d_kia[0][CONF_VEHICLE_SOC_ENTITY] == "sensor.ev6_ev_battery_level"
+    assert d_kia[0][CONF_VEHICLE_PLUGGED_ENTITY] == "binary_sensor.ev6_ev_battery_plug"
+
+    _reg("sensor.id4_plug_connection_state", "volkswagen_we_connect_id", "connected", "d_vw")
+    _reg("sensor.id4_state_of_charge", "volkswagen_we_connect_id", "72", "d_vw", "battery")
+    d_vw = get_vehicle_adapter(VEHICLE_ADAPTER_VW_ID).discover(fake_hass)
+    assert len(d_vw) == 1 and d_vw[0][CONF_VEHICLE_SOC_ENTITY] == "sensor.id4_state_of_charge"
+
+    _reg("binary_sensor.renault5_plugged_in", "renault", "on", "d_ren")
+    _reg("sensor.renault5_battery_level", "renault", "81", "d_ren", "battery")
+    d_ren = get_vehicle_adapter(VEHICLE_ADAPTER_RENAULT).discover(fake_hass)
+    assert len(d_ren) == 1 and d_ren[0][CONF_VEHICLE_SOC_ENTITY] == "sensor.renault5_battery_level"
+
+    _reg("sensor.ex30_charging_connection_status", "volvo", "CONNECTION_STATUS_CONNECTED_AC", "d_volvo")
+    _reg("sensor.ex30_battery_charge_level", "volvo", "55", "d_volvo", "battery")
+    d_volvo = get_vehicle_adapter(VEHICLE_ADAPTER_VOLVO).discover(fake_hass)
+    assert len(d_volvo) == 1 and d_volvo[0][CONF_VEHICLE_SOC_ENTITY] == "sensor.ex30_battery_charge_level"
+
+    _reg("sensor.polestar2_charger_connection_status", "polestar", "CHARGER_CONNECTION_STATUS_CONNECTED", "d_ps")
+    _reg("sensor.polestar2_battery_charge_level", "polestar", "48", "d_ps", "battery")
+    d_ps = get_vehicle_adapter(VEHICLE_ADAPTER_POLESTAR).discover(fake_hass)
+    assert len(d_ps) == 1 and d_ps[0][CONF_VEHICLE_SOC_ENTITY] == "sensor.polestar2_battery_charge_level"
+
+    _reg("binary_sensor.mg4_charger_connected", "mqtt", "on", "d_mg")
+    _reg("sensor.mg4_soc", "mqtt", "61", "d_mg", "battery")
+    d_mg = get_vehicle_adapter(VEHICLE_ADAPTER_MG_SAIC).discover(fake_hass)
+    assert len(d_mg) == 1 and d_mg[0][CONF_VEHICLE_SOC_ENTITY] == "sensor.mg4_soc"
+
+
+def test_v090_beta8_option_b_eight_new_ev_artwork_assets_and_frontend_wiring() -> None:
+    """All 16 new Option B WebP EV cutouts exist (8 single + 8 twin) and are wired into EV card, Simple card, and USER_GUIDE.md."""
+    root_dir = Path(__file__).resolve().parents[1]
+    assets = root_dir / "custom_components" / "gridiq" / "frontend" / "assets"
+    ev_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    cc_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-compact-card.js").read_text(encoding="utf-8")
+    ug_md = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+
+    for slug in ("modely", "id4", "ev6", "mg4", "polestar2", "ex30", "renault5", "ioniq5"):
+        s_f = assets / f"ev-car-{slug}.webp"
+        t_f = assets / f"ev-car-twin-{slug}.webp"
+        assert s_f.exists() and s_f.stat().st_size > 5000, f"Missing/empty {s_f}"
+        assert t_f.exists() and t_f.stat().st_size > 5000, f"Missing/empty {t_f}"
+        assert f"ev-car-{slug}.webp" in ev_js
+        assert f"ev-car-twin-{slug}.webp" in ev_js
+        assert f"ev-car-{slug}.webp" in cc_js
+        assert f"ev-car-{slug}.webp" in ug_md
+
+
+def test_v090_beta8_sigenergy_force_charge_skips_min_soc_in_conflict_monitor_and_baseline(
+    fake_hass: Any,
+) -> None:
+    """Sigenergy FORCE_CHARGE never pre-records CONF_MIN_SOC_ENTITY for Conflict Monitor or marks min_soc modified in 3-way baseline, while HOLD_BATTERY clamps expected min_soc to live_soc - 2%."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.sigenergy import SigenergyInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_SOC,
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_INVERTER_BACKEND,
+        CONF_MIN_SOC_ENTITY,
+        CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import (
+        _pre_record_inverter_intent,
+        _record_inverter_intent_writes,
+    )
+
+    fake_hass.states.set("sensor.sigen_soc", "50.0", {"unit_of_measurement": "%"})
+    fake_hass.states.set("number.sigen_backup_soc", "1.0", {"min": 0, "max": 100})
+    fake_hass.states.set("number.sigen_chg_cutoff", "100.0", {"min": 20, "max": 100})
+    fake_hass.states.set("number.sigen_max_chg", "9.5", {"min": 0, "max": 10, "unit_of_measurement": "kW"})
+    fake_hass.states.set("select.sigen_ems_mode", "Command Charging (Grid First)", {"options": ["Maximum Self Consumption", "Command Charging (Grid First)", "Standby"]})
+    fake_hass.states.set("switch.sigen_remote_ems", "on")
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_SIGENERGY,
+        CONF_BATTERY_SOC: "sensor.sigen_soc",
+        CONF_MIN_SOC_ENTITY: "number.sigen_backup_soc",
+        CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY: "number.sigen_chg_cutoff",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.sigen_max_chg",
+        CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_ems_mode",
+        CONF_SIGEN_REMOTE_EMS_SWITCH: "switch.sigen_remote_ems",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    recorded: list[tuple[str, Any]] = []
+
+    class _MockMon:
+        def record_expected_write(self, entity_id: str, expected: Any, adapter: str | None = None) -> None:
+            recorded.append((entity_id, expected))
+
+    coord.conflict_monitor = _MockMon()
+    adapter = SigenergyInverterAdapter()
+
+    fc_intent = InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=9.5, target_soc_pct=100.0)
+    _pre_record_inverter_intent(coord, adapter, fc_intent)
+    _record_inverter_intent_writes(coord, adapter, fc_intent)
+    assert not any(eid == "number.sigen_backup_soc" for eid, _ in recorded)
+    assert "min_soc" not in coord.storage.get_inverter_baseline().get("modified_fields", [])
+
+    recorded.clear()
+    hold_intent = InverterIntent(intent=InverterIntentType.HOLD_BATTERY, target_soc_pct=95.0)
+    _pre_record_inverter_intent(coord, adapter, hold_intent)
+    _record_inverter_intent_writes(coord, adapter, hold_intent)
+    assert ("number.sigen_backup_soc", 48.0) in recorded
+    assert "min_soc" in coord.storage.get_inverter_baseline().get("modified_fields", [])
+    assert coord.storage.get_inverter_baseline().get("last_written", {}).get("min_soc") == 48.0
+
+
+def test_v090_beta8_modern_lfp_default_taper_reaches_100pct_and_apply_learned_off_is_not_flagged_learned(
+    fake_hass: Any,
+) -> None:
+    """With Apply Learned Battery Stats OFF, default LFP taper allows 5.7% -> 100% in 5h at 9.5 kW (no premature 96% cap) and reports is_learned=False."""
+    from custom_components.gridiq.engines.battery_learner import (
+        build_effective_rate_grid,
+        estimate_tapered_charge_hours,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["apply_learned_battery"] = False
+    coord.controls["max_charge_rate"] = 9.5
+    coord.storage.data["battery_learning"] = {
+        "rate_curves": {"charge": {"15_20": {"90-95": {"samples": 10, "unthrottled_samples": 5, "unthrottled_kw": 9.4}}}}
+    }
+    chg_grid, _, chg_learned, _, _, _ = build_effective_rate_grid(coord)
+    assert all(not cell for row in chg_learned for cell in row)
+    assert chg_grid[4][5] >= 7.0
+    assert chg_grid[4][6] >= 4.2
+    hrs = estimate_tapered_charge_hours(5.7, 100.0, 38.0, 0.93, chg_grid, temp_c=18.0, fallback_max_kw=9.5)
+    assert hrs < 4.9
+
+
+@pytest.mark.asyncio
+async def test_v090_beta8_gentle_offpeak_hysteresis_and_final_15min_finish_lock(
+    fake_hass: Any,
+) -> None:
+    """Gentle Off-Peak Charge latches full-rate once tight (no 5-min ping-pong) and stays unthrottled in the final 15 minutes before bulk_end."""
+    from unittest.mock import patch
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.const import (
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_GX_VEBUS_MODE_ENTITY,
+        INVERTER_BACKEND_VICTRON_GX,
+        OFFPEAK_MODE_GENTLE,
+    )
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.gx_soc",
+        CONF_BATTERY_POWER: "sensor.gx_batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.gx_soc", "91.0")
+    fake_hass.states.set("sensor.gx_batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.home_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -50000, "max": 50000})
+    fake_hass.states.set("number.gx_min_soc", "10", {"min": 10, "max": 100})
+    fake_hass.states.set("select.gx_vebus_mode", "3 - On", {"options": ["3 - On"]})
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["battery_capacity"] = 40.0
+    coord.controls["max_charge_rate"] = 9.5
+    coord.controls["max_grid_charge_soc"] = 95.0
+    coord.controls["offpeak_charge_mode"] = OFFPEAK_MODE_GENTLE
+    coord.data["overnight_target_soc"] = 95.0
+
+    with patch.object(dt_util, "now", return_value=datetime.datetime(2027, 1, 2, 5, 12, 0)):
+        await async_execute_dispatch(coord)
+    assert coord.data["target_export_attrs"]["export_mode"] == "Scheduled Charge"
+    assert getattr(coord, "_gentle_offpeak_latched_full", False) is True
+
+
+def test_v090_beta8_docs_refactor_comparing_and_migrating_guides_and_badge_parity() -> None:
+    """COMPARING_GRIDIQ.md & MIGRATING_TO_GRIDIQ.md exist, are linked from README.md, cover Predbat/EMHASS/evcc + 13 chargers + 12 vehicles, and README pytest badge matches."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    cmp_md = (root_dir / "docs" / "COMPARING_GRIDIQ.md").read_text(encoding="utf-8")
+    mig_md = (root_dir / "docs" / "MIGRATING_TO_GRIDIQ.md").read_text(encoding="utf-8")
+    red_md = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+    rm_md = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+
+    assert "Full Honest Capability Comparison" in cmp_md
+    assert "13 charger adapters" in cmp_md
+    assert "12 vehicle brands" in cmp_md
+    assert "Migrating from EMHASS" in mig_md
+    assert "Migrating from evcc" in mig_md
+    assert "MIGRATING_TO_GRIDIQ.md" in red_md and "COMPARING_GRIDIQ.md" in red_md
+    assert "docs/COMPARING_GRIDIQ.md" in rm_md and "docs/MIGRATING_TO_GRIDIQ.md" in rm_md
+
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm_md
+    assert f"**{actual_tests} `pytest` tests**" in rm_md

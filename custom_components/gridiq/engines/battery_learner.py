@@ -90,8 +90,8 @@ TEMP_BANDS: tuple[tuple[str, str, float, float, float], ...] = (
 _SOC_MIDS: tuple[float, ...] = tuple(b[3] for b in SOC_BUCKETS)
 _TEMP_MIDS: tuple[float, ...] = tuple(b[4] for b in TEMP_BANDS)
 
-# Safe default LFP/NMC BMS taper multipliers across 7 SoC buckets
-_DEFAULT_CHARGE_SOC_MULT: tuple[float, ...] = (1.00, 1.00, 1.00, 0.95, 0.82, 0.52, 0.22)
+# Realistic modern LFP/hybrid BMS taper multipliers across 7 SoC buckets (0-20..95-100%)
+_DEFAULT_CHARGE_SOC_MULT: tuple[float, ...] = (1.00, 1.00, 1.00, 0.98, 0.94, 0.82, 0.50)
 _DEFAULT_DISCHARGE_SOC_MULT: tuple[float, ...] = (0.85, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00)
 
 # Safe default BMS temperature throttling multipliers across 6 Temp bands
@@ -251,7 +251,7 @@ def _resolve_cell_rate_kw(
                     unth_kw = cell.get("unthrottled_kw")
 
     if not apply_learned:
-        return round(default_kw, 2), (unth_samples >= _CURVE_MIN_SAMPLES), max(samples, unth_samples)
+        return round(default_kw, 2), False, max(samples, unth_samples)
 
     # 1. Prefer unthrottled EWMA once >= 3 full-rate observations exist (captures true BMS cap)
     if unth_samples >= _CURVE_MIN_SAMPLES and unth_kw is not None:

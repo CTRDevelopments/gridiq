@@ -61,6 +61,7 @@ from ..adapters.vehicles.base_vehicle import (
 )
 from .helpers import reconcile_baseline_field
 from ..const import (
+    CONF_BATTERY_SOC,
     CONF_EXPORT_LIMIT_ENTITY,
     CONF_PHASE_L3,
     CONF_PHASE_L2,
@@ -1388,8 +1389,18 @@ def _pre_record_sigenergy_intent(
                     coordinator, CONF_EXPORT_LIMIT_ENTITY, exp_val, adapter="inverter"
                 )
 
-    if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
+    # Sigenergy FORCE_CHARGE writes Charge Cut-off SoC & Max Charging Limit and intentionally leaves
+    # CONF_MIN_SOC_ENTITY (ESS Backup / Discharge Cut-off SoC) untouched until HOLD_BATTERY / SELF_USE.
+    if (
+        min_soc_val is not None
+        and cfg.get(CONF_MIN_SOC_ENTITY)
+        and intent_key not in ("force_charge", "charge")
+    ):
         clamped = float(max(0.0, min(95.0, float(min_soc_val))))
+        if intent_key in ("hold_battery", "hold"):
+            live_soc = read_float(hass, cfg.get(CONF_BATTERY_SOC))
+            if live_soc is not None:
+                clamped = float(min(clamped, max(1.0, float(live_soc) - 2.0)))
         _record_expected_write(
             coordinator, CONF_MIN_SOC_ENTITY, clamped, adapter="inverter"
         )
@@ -2342,10 +2353,18 @@ def _record_inverter_intent_writes(
             or cfg.get(CONF_ANKER_POWER_DIRECTION_ENTITY)
         )
     )
-    skip_min_soc = anker_custom and intent.intent not in (
-        InverterIntentType.SELF_USE,
-        InverterIntentType.SAFE_PARK,
-        InverterIntentType.HOLD_BATTERY,
+    sigen_force_charge = (
+        adapter.adapter_id == INVERTER_BACKEND_SIGENERGY
+        and intent.intent == InverterIntentType.FORCE_CHARGE
+    )
+    skip_min_soc = sigen_force_charge or (
+        anker_custom
+        and intent.intent
+        not in (
+            InverterIntentType.SELF_USE,
+            InverterIntentType.SAFE_PARK,
+            InverterIntentType.HOLD_BATTERY,
+        )
     )
 
     if intent.target_soc_pct is not None and not skip_min_soc:
@@ -2362,6 +2381,14 @@ def _record_inverter_intent_writes(
                 if solax_method
                 else float(min(max_soc, float(intent.target_soc_pct)))
             )
+            if (
+                adapter.adapter_id == INVERTER_BACKEND_SIGENERGY
+                and intent.intent == InverterIntentType.HOLD_BATTERY
+            ):
+                clamped = max(0.0, min(95.0, clamped))
+                live_s = read_float(hass, cfg.get(CONF_BATTERY_SOC))
+                if live_s is not None:
+                    clamped = float(min(clamped, max(1.0, float(live_s) - 2.0)))
             if hasattr(adapter, "convert_min_soc_to_hw"):
                 storage.record_inverter_last_written("min_soc", round(clamped, 1))
             else:

@@ -130,12 +130,28 @@ export function registerEvCard(shared) {
     default: `${_evBase}ev-car-default.webp${_evQs}`,
     taycan: `${_evBase}ev-car-taycan.webp${_evQs}`,
     model3: `${_evBase}ev-car-model3.webp${_evQs}`,
+    modely: `${_evBase}ev-car-modely.webp${_evQs}`,
     mini: `${_evBase}ev-car-mini.webp${_evQs}`,
+    id4: `${_evBase}ev-car-id4.webp${_evQs}`,
+    ev6: `${_evBase}ev-car-ev6.webp${_evQs}`,
+    mg4: `${_evBase}ev-car-mg4.webp${_evQs}`,
+    polestar2: `${_evBase}ev-car-polestar2.webp${_evQs}`,
+    ex30: `${_evBase}ev-car-ex30.webp${_evQs}`,
+    renault5: `${_evBase}ev-car-renault5.webp${_evQs}`,
+    ioniq5: `${_evBase}ev-car-ioniq5.webp${_evQs}`,
     twinBase: `${_evBase}ev-base-twin.webp${_evQs}`,
     twinDefault: `${_evBase}ev-car-twin-default.webp${_evQs}`,
     twinTaycan: `${_evBase}ev-car-twin-taycan.webp${_evQs}`,
     twinModel3: `${_evBase}ev-car-twin-model3.webp${_evQs}`,
+    twinModely: `${_evBase}ev-car-twin-modely.webp${_evQs}`,
     twinMini: `${_evBase}ev-car-twin-mini.webp${_evQs}`,
+    twinId4: `${_evBase}ev-car-twin-id4.webp${_evQs}`,
+    twinEv6: `${_evBase}ev-car-twin-ev6.webp${_evQs}`,
+    twinMg4: `${_evBase}ev-car-twin-mg4.webp${_evQs}`,
+    twinPolestar2: `${_evBase}ev-car-twin-polestar2.webp${_evQs}`,
+    twinEx30: `${_evBase}ev-car-twin-ex30.webp${_evQs}`,
+    twinRenault5: `${_evBase}ev-car-twin-renault5.webp${_evQs}`,
+    twinIoniq5: `${_evBase}ev-car-twin-ioniq5.webp${_evQs}`,
   };
 
   // Per-model 960x720 isometric port & cable geometry (wallbox socket at 674, 348)
@@ -172,11 +188,82 @@ export function registerEvCard(shared) {
       key: 'mini',
       label: 'MINI Cooper Electric',
       asset: EV_ASSET_URLS.mini,
-      // Routes cleanly from wallbox down & behind the car along the wall, emerging around the rear bumper into the rear-right charge port flap
       backPath: 'M 674 348 C 658 402, 644 436, 614 438 C 576 440, 412 346, 208 412',
       frontPath: 'M 208 412 C 176 416, 174 384, 200 370 C 218 361, 236 363, 249 367',
       portX: 249,
       portY: 367,
+    },
+    modely: {
+      key: 'modely',
+      label: 'Tesla Model Y',
+      asset: EV_ASSET_URLS.modely,
+      backPath: 'M 674 348 C 658 402, 644 436, 614 438 C 576 440, 418 352, 208 418',
+      frontPath: 'M 210 418 C 176 428, 154 404, 166 376 C 174 358, 186 355, 198 356',
+      portX: 198,
+      portY: 356,
+    },
+    id4: {
+      key: 'id4',
+      label: 'Volkswagen ID.4',
+      asset: EV_ASSET_URLS.id4,
+      backPath: 'M 674 348 C 658 402, 644 436, 614 438 C 576 440, 412 346, 210 412',
+      frontPath: 'M 210 412 C 178 416, 176 386, 202 372 C 220 362, 238 364, 250 368',
+      portX: 250,
+      portY: 368,
+    },
+    ev6: {
+      key: 'ev6',
+      label: 'Kia EV6',
+      asset: EV_ASSET_URLS.ev6,
+      backPath: 'M 674 348 C 658 402, 644 436, 614 438 C 576 440, 412 346, 208 412',
+      frontPath: 'M 208 412 C 176 416, 174 384, 198 370 C 216 360, 234 362, 246 366',
+      portX: 246,
+      portY: 366,
+    },
+    mg4: {
+      key: 'mg4',
+      label: 'MG4 EV',
+      asset: EV_ASSET_URLS.mg4,
+      backPath: 'M 674 348 C 658 402, 644 436, 614 438 C 576 440, 418 352, 212 418',
+      frontPath: 'M 212 418 C 178 428, 158 404, 170 378 C 178 360, 190 358, 202 358',
+      portX: 202,
+      portY: 358,
+    },
+    polestar2: {
+      key: 'polestar2',
+      label: 'Polestar 2',
+      asset: EV_ASSET_URLS.polestar2,
+      backPath: 'M 674 348 C 658 402, 644 436, 614 438 C 576 440, 418 352, 208 418',
+      frontPath: 'M 210 418 C 176 428, 154 404, 166 378 C 174 362, 186 359, 198 360',
+      portX: 198,
+      portY: 360,
+    },
+    ex30: {
+      key: 'ex30',
+      label: 'Volvo EX30',
+      asset: EV_ASSET_URLS.ex30,
+      backPath: 'M 674 348 C 658 402, 644 436, 614 438 C 576 440, 418 352, 214 418',
+      frontPath: 'M 214 418 C 180 426, 162 402, 174 374 C 182 356, 194 352, 206 354',
+      portX: 206,
+      portY: 354,
+    },
+    renault5: {
+      key: 'renault5',
+      label: 'Renault 5 E-Tech',
+      asset: EV_ASSET_URLS.renault5,
+      backPath: 'M 674 348 C 658 402, 644 436, 614 438 C 576 440, 418 352, 218 418',
+      frontPath: 'M 218 418 C 184 426, 166 402, 178 376 C 186 360, 198 356, 210 358',
+      portX: 210,
+      portY: 358,
+    },
+    ioniq5: {
+      key: 'ioniq5',
+      label: 'Hyundai IONIQ 5',
+      asset: EV_ASSET_URLS.ioniq5,
+      backPath: 'M 674 348 C 658 402, 644 436, 614 438 C 576 440, 412 346, 210 412',
+      frontPath: 'M 210 412 C 178 416, 176 386, 200 372 C 218 362, 236 364, 248 368',
+      portX: 248,
+      portY: 368,
     },
   };
 
@@ -348,22 +435,48 @@ export function registerEvCard(shared) {
     _resolveTwinCarAsset(vehName, vehAdapter, bayNum = 1) {
       const blob = `${String(vehName || '')} ${String(vehAdapter || '')}`.toLowerCase();
       let key = 'default', label = 'Standard EV', asset = EV_ASSET_URLS.twinDefault;
-      if (blob.includes('taycan') || blob.includes('porsche')) {
+      if (blob.includes('guest') || blob.includes('unknown')) {
+        key = 'default'; label = 'Standard EV'; asset = EV_ASSET_URLS.twinDefault;
+      } else if (blob.includes('taycan') || blob.includes('porsche')) {
         key = 'taycan'; label = 'Porsche Taycan'; asset = EV_ASSET_URLS.twinTaycan;
-      } else if (blob.includes('model') || blob.includes('tesla')) {
+      } else if (blob.includes('model y') || blob.includes('modely')) {
+        key = 'modely'; label = 'Tesla Model Y'; asset = EV_ASSET_URLS.twinModely;
+      } else if (blob.includes('model 3') || blob.includes('model3') || blob.includes('tesla')) {
         key = 'model3'; label = 'Tesla Model 3'; asset = EV_ASSET_URLS.twinModel3;
-      } else if (blob.includes('mini') || blob.includes('cooper')) {
+      } else if ((blob.includes('mini') || blob.includes('cooper')) && !blob.includes('bmw')) {
         key = 'mini'; label = 'MINI Cooper Electric'; asset = EV_ASSET_URLS.twinMini;
+      } else if (blob.includes('id.4') || blob.includes('id4') || blob.includes('id 4') || blob.includes('id.3') || blob.includes('id3') || blob.includes('id.5') || blob.includes('volkswagen') || blob.includes('vw_id')) {
+        key = 'id4'; label = 'Volkswagen ID.4'; asset = EV_ASSET_URLS.twinId4;
+      } else if (blob.includes('ioniq 5') || blob.includes('ioniq5') || blob.includes('ionic 5') || blob.includes('ionic5') || blob.includes('hyundai')) {
+        key = 'ioniq5'; label = 'Hyundai IONIQ 5'; asset = EV_ASSET_URLS.twinIoniq5;
+      } else if (blob.includes('ev6') || blob.includes('ev 6') || blob.includes('kia') || blob.includes('kia_hyundai')) {
+        key = 'ev6'; label = 'Kia EV6'; asset = EV_ASSET_URLS.twinEv6;
+      } else if (blob.includes('mg4') || blob.includes('mg 4') || blob.includes('mg_saic') || blob.includes('saic')) {
+        key = 'mg4'; label = 'MG4 EV'; asset = EV_ASSET_URLS.twinMg4;
+      } else if (blob.includes('polestar')) {
+        key = 'polestar2'; label = 'Polestar 2'; asset = EV_ASSET_URLS.twinPolestar2;
+      } else if (blob.includes('ex30') || blob.includes('ex 30') || blob.includes('volvo')) {
+        key = 'ex30'; label = 'Volvo EX30'; asset = EV_ASSET_URLS.twinEx30;
+      } else if (blob.includes('renault 5') || blob.includes('renault5') || blob.includes('r5') || blob.includes('renault')) {
+        key = 'renault5'; label = 'Renault 5 E-Tech'; asset = EV_ASSET_URLS.twinRenault5;
       }
       // Calibrated 960x720 parking-bay geometric centers & 4-wheel ground-footprint centers
       const bay = bayNum === 2
         ? { cx: 593.5, cy: 411.2, scale: 0.96, sockX: 481, sockY: 285 }
         : { cx: 418.2, cy: 469.1, scale: 1.00, sockX: 308, sockY: 336 };
       const specs = {
-        taycan:  { w1: 33.0, asp: 311 / 520, mx: 0.490, my: 0.658, px: 0.505, py: 0.560, nr: [49, 180], nf: [279, 282], portStyle: 'taycan' },
-        model3:  { w1: 31.5, asp: 328 / 520, mx: 0.490, my: 0.674, px: 0.088, py: 0.340, nr: [59, 193], nf: [289, 295], portStyle: 'rear_left' },
-        mini:    { w1: 26.8, asp: 363 / 520, mx: 0.482, my: 0.704, px: 0.145, py: 0.435, nr: [49, 226], nf: [283, 330], portStyle: 'mini' },
-        default: { w1: 31.5, asp: 335 / 520, mx: 0.490, my: 0.692, px: 0.090, py: 0.350, nr: [61, 207], nf: [288, 302], portStyle: 'rear_left' },
+        taycan:    { w1: 33.0, asp: 311 / 520, mx: 0.490, my: 0.658, px: 0.505, py: 0.560, nr: [49, 180], nf: [279, 282], portStyle: 'taycan' },
+        model3:    { w1: 31.5, asp: 328 / 520, mx: 0.490, my: 0.674, px: 0.088, py: 0.340, nr: [59, 193], nf: [289, 295], portStyle: 'rear_left' },
+        modely:    { w1: 32.0, asp: 340 / 520, mx: 0.490, my: 0.680, px: 0.088, py: 0.350, nr: [60, 200], nf: [288, 304], portStyle: 'rear_left' },
+        mini:      { w1: 26.8, asp: 363 / 520, mx: 0.482, my: 0.704, px: 0.145, py: 0.435, nr: [49, 226], nf: [283, 330], portStyle: 'mini' },
+        id4:       { w1: 31.8, asp: 349 / 520, mx: 0.490, my: 0.685, px: 0.140, py: 0.420, nr: [55, 212], nf: [286, 316], portStyle: 'mini' },
+        ev6:       { w1: 32.5, asp: 350 / 520, mx: 0.490, my: 0.685, px: 0.135, py: 0.415, nr: [56, 212], nf: [288, 316], portStyle: 'mini' },
+        mg4:       { w1: 30.2, asp: 352 / 520, mx: 0.488, my: 0.690, px: 0.090, py: 0.360, nr: [58, 214], nf: [285, 318], portStyle: 'rear_left' },
+        polestar2: { w1: 32.0, asp: 315 / 520, mx: 0.490, my: 0.668, px: 0.088, py: 0.345, nr: [58, 186], nf: [288, 286], portStyle: 'rear_left' },
+        ex30:      { w1: 29.2, asp: 393 / 520, mx: 0.485, my: 0.710, px: 0.092, py: 0.370, nr: [54, 240], nf: [284, 354], portStyle: 'rear_left' },
+        renault5:  { w1: 28.0, asp: 361 / 520, mx: 0.484, my: 0.700, px: 0.095, py: 0.365, nr: [52, 222], nf: [282, 326], portStyle: 'rear_left' },
+        ioniq5:    { w1: 31.8, asp: 331 / 520, mx: 0.490, my: 0.680, px: 0.138, py: 0.410, nr: [56, 200], nf: [286, 300], portStyle: 'mini' },
+        default:   { w1: 31.5, asp: 335 / 520, mx: 0.490, my: 0.692, px: 0.090, py: 0.350, nr: [61, 207], nf: [288, 302], portStyle: 'rear_left' },
       };
       const sp = specs[key];
       const sc = bay.scale;
@@ -891,11 +1004,35 @@ export function registerEvCard(shared) {
       if (probe.includes('taycan') || probe.includes('porsche') || adapterId === 'porsche') {
         return EV_CAR_PROFILES.taycan;
       }
+      if (probe.includes('model y') || probe.includes('modely')) {
+        return EV_CAR_PROFILES.modely;
+      }
       if (probe.includes('model 3') || probe.includes('model3') || probe.includes('tesla') || adapterId === 'tesla') {
         return EV_CAR_PROFILES.model3;
       }
       if (probe.includes('mini') || probe.includes('cooper') || (adapterId === 'mini_bmw' && !probe.includes('bmw'))) {
         return EV_CAR_PROFILES.mini;
+      }
+      if (probe.includes('id.4') || probe.includes('id4') || probe.includes('id 4') || probe.includes('id.3') || probe.includes('id3') || probe.includes('id.5') || probe.includes('volkswagen') || adapterId === 'vw_id') {
+        return EV_CAR_PROFILES.id4;
+      }
+      if (probe.includes('ioniq 5') || probe.includes('ioniq5') || probe.includes('ionic 5') || probe.includes('ionic5') || probe.includes('hyundai')) {
+        return EV_CAR_PROFILES.ioniq5;
+      }
+      if (probe.includes('ev6') || probe.includes('ev 6') || probe.includes('kia') || adapterId === 'kia_hyundai') {
+        return EV_CAR_PROFILES.ev6;
+      }
+      if (probe.includes('mg4') || probe.includes('mg 4') || adapterId === 'mg_saic') {
+        return EV_CAR_PROFILES.mg4;
+      }
+      if (probe.includes('polestar') || adapterId === 'polestar') {
+        return EV_CAR_PROFILES.polestar2;
+      }
+      if (probe.includes('ex30') || probe.includes('ex 30') || probe.includes('volvo') || adapterId === 'volvo') {
+        return EV_CAR_PROFILES.ex30;
+      }
+      if (probe.includes('renault 5') || probe.includes('renault5') || probe.includes('r5') || probe.includes('renault') || adapterId === 'renault') {
+        return EV_CAR_PROFILES.renault5;
       }
       return EV_CAR_PROFILES.default;
     }

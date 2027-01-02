@@ -91,6 +91,9 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 | **Wallbox (`wallbox`)** | ✅ Auto | ✅ `pause_resume` | ✅ `6–32 A` *(1P/3P)* | ✅ `pause_resume` |
 | **go-e Charger (`goecharger_api2` / MQTT)** | ✅ Auto | ✅ `allow_charging` / `frc` | ✅ `6–32 A` *(10 s local · 1P/3P)* | ✅ `allow_charging` / `frc` |
 | **Generic HA EV Charger** | ✅ Auto | ✅ Switch / Mode | Optional *(if amp slider mapped)* | ✅ Switch / Mode |
+
+### EV Vehicle Telemetry Adapters (12 Brands + Generic EV)
+GridIQ auto-discovers live SoC, plug/charging state, location tracker, and optional refresh/wake controls for **Tesla**, **Porsche**, **MINI / BMW**, **Audi**, **Škoda**, **Kia / Hyundai / Genesis (`kia_uvo`)**, **Volkswagen ID (`volkswagen_we_connect_id`)**, **Renault (`renault`)**, **Volvo (`volvo` / `volvo2mqtt`)**, **Polestar (`polestar` / `polestar_api`)**, **MG / SAIC (`saic_mqtt` / MQTT Gateway)**, and **Generic EV**.
 | **Monitor / Advisory Only** | ✅ Read-Only | ❌ No Writes | ❌ No Writes | ❌ No Writes |
 
 [↑ Back to contents](#contents)

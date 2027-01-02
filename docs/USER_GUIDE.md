@@ -495,12 +495,20 @@ On the **Learning** tab, GridIQ also includes a passive **Hot Water Tank Standin
 
 GridIQ automatically selects the matching 3D car cutout (on both **`custom:gridiq-ev-card`** and the **Simple Energy Card** EV row) from either your **Vehicle Integration Adapter** or the **Vehicle Name** you enter under **Configure → EVs**. Matching is **case-insensitive** — include any keyword below in your vehicle's name to display that model:
 
-| Car Artwork Displayed | Exact Text to Include in Vehicle Name *(case-insensitive)* | Auto-Matched Vehicle Adapter |
-| :--- | :--- | :--- |
-| **Porsche Taycan** (`ev-car-taycan.webp`) | `taycan` or `porsche` *(e.g. "Porsche Taycan", "Taycan 4S")* | `Porsche` (`porsche`) |
-| **Tesla Model 3** (`ev-car-model3.webp`) | `model 3`, `model3`, or `tesla` *(e.g. "Tesla Model 3", "Model 3 LR")* | `Tesla` (`tesla`) |
-| **MINI Cooper Electric** (`ev-car-mini.webp`) | `mini` or `cooper` *(e.g. "MINI Cooper SE", "Mini Electric")* | `MINI / BMW` (`mini_bmw`, when name does **not** contain `bmw`) |
-| **Standard EV** (`ev-car-default.webp`) | Automatic default for all other names — or include `guest` / `unknown` to force the generic silhouette | All other adapters (`audi`, `skoda`, `generic_ev`, `mini_bmw` with `bmw` in name) |
+| Car Artwork Displayed | Exact Text to Include in Vehicle Name *(case-insensitive)* | Auto-Matched Vehicle Adapter | Charge Port |
+| :--- | :--- | :--- | :--- |
+| **Porsche Taycan** (`ev-car-taycan.webp`) | `taycan` or `porsche` *(e.g. "Porsche Taycan", "Taycan 4S")* | `Porsche` (`porsche`) | Front-Right |
+| **Tesla Model Y** (`ev-car-modely.webp`) | `model y` or `modely` *(e.g. "Tesla Model Y", "Model Y LR")* | *(matched via name before Tesla Model 3)* | Rear-Left |
+| **Tesla Model 3** (`ev-car-model3.webp`) | `model 3`, `model3`, or `tesla` *(e.g. "Tesla Model 3", "Model 3 LR")* | `Tesla` (`tesla`) | Rear-Left |
+| **MINI Cooper Electric** (`ev-car-mini.webp`) | `mini` or `cooper` *(e.g. "MINI Cooper SE", "Mini Electric")* | `MINI / BMW` (`mini_bmw`, when name does **not** contain `bmw`) | Rear-Right |
+| **Volkswagen ID.4** (`ev-car-id4.webp`) | `id.4`, `id4`, `id 4`, `id.3`, `id3`, `id.5`, or `volkswagen` | `Volkswagen` (`vw_id`) | Rear-Right |
+| **Kia EV6** (`ev-car-ev6.webp`) | `ev6`, `ev 6`, or `kia` *(e.g. "Kia EV6 GT-Line")* | `Kia / Hyundai / Genesis` (`kia_hyundai`) | Rear-Right |
+| **Hyundai IONIQ 5** (`ev-car-ioniq5.webp`) | `ioniq 5`, `ioniq5`, `ionic 5`, `ionic5`, or `hyundai` | *(matched via name on `kia_hyundai`)* | Rear-Right |
+| **MG4 EV** (`ev-car-mg4.webp`) | `mg4` or `mg 4` *(e.g. "MG4 Trophy")* | `MG / SAIC` (`mg_saic`) | Rear-Left |
+| **Polestar 2** (`ev-car-polestar2.webp`) | `polestar` *(e.g. "Polestar 2 Long Range")* | `Polestar` (`polestar`) | Rear-Left |
+| **Volvo EX30** (`ev-car-ex30.webp`) | `ex30`, `ex 30`, or `volvo` *(e.g. "Volvo EX30 Ultra")* | `Volvo` (`volvo`) | Rear-Left |
+| **Renault 5 E-Tech** (`ev-car-renault5.webp`) | `renault 5`, `renault5`, `r5`, or `renault` | `Renault` (`renault`) | Rear-Left |
+| **Standard EV** (`ev-car-default.webp`) | Automatic default for all other names — or include `guest` / `unknown` | `Audi`, `Škoda`, `Generic EV`, `mini_bmw` with `bmw` | Rear-Left |
 
 > **Tip:** As new vehicle artwork models are added in upcoming releases, they will be listed in this same table so you always know the exact keyword to use. Naming a vehicle `"Guest EV"` always uses the clean neutral Standard EV silhouette.
 - **Dual EV Coordination & `Separate Supply` Support:** Supports **`AC-Out / Inverter Output`**, **`AC-In / Grid Side`**, **`Grid Direct`**, and **`Separate Supply`** (independent meter and fuse—no cross-bay throttling or behind-the-meter solar sharing). On shared-supply twin installs, **PhaseAssist** balances amps per phase across both bays and **`1P → 3P` solar cascading** starts low-sun surplus on a 1-phase charger (`~1.38 kW`) before cascading overflow to 3-phase according to **`Dual EV Priority Mode`** (`Deadline First`, `Wallbox 01 First`, `Wallbox 02 First`, or `Balanced Split`).
