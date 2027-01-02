@@ -11112,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.9.0-beta.9"
+    assert manifest["version"] == VERSION == "0.9.0-beta.10"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11280,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.9"
+    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.10"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11311,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.9.0-beta.9"
+    assert report.bundle_version == "0.9.0-beta.10"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11321,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.9"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.10"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.9.0-beta.9"
+    assert wrapped_report.bundle_version == "0.9.0-beta.10"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.9.0-beta.9"
+    assert sample_report.bundle_version == "0.9.0-beta.10"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-546%20passing" in rm_txt
+    assert "pytest-554%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-546%20passing" in rm_txt
+    assert "pytest-554%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-546%20passing" in rm_txt
+    assert "pytest-554%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-546%20passing" in rm_txt
+    assert "pytest-554%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-546%20passing" in rm_txt
+    assert "pytest-554%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22127,7 +22127,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MIGRATING_TO_GRIDIQ.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.9.0-beta.9" in mv_txt
+    assert "v0.9.0-beta.10" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22279,7 +22279,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.9.0-beta.9" in mv
+    assert "v0.9.0-beta.10" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -28746,6 +28746,340 @@ def test_v090_beta9_docs_and_readme_badge_parity() -> None:
     for tok in ("Panasonic HeishaMon", "Samsung EHS", "SG Ready", "Staged Immersion"):
         assert tok in cmp_md and tok in hw_md
 
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm_md
+    assert f"**{actual_tests} `pytest` tests**" in rm_md
+
+
+# =============================================================================
+# V0.9.0-BETA.10: FORWARD-SCHEDULED DEFERRABLE APPLIANCES (15-MIN NATIVE +
+#                 PASSIVE SHELLY CYCLE LEARNER + AUTO-RESEND NOTIFICATIONS +
+#                 INTERACTIVE CURVE EDITOR) + SMART LOADS SUB-MENU DECLUTTER +
+#                 ENERGY-CONSERVED LEDGER ORACLE FIX + ECOFLOW POWER KIT TOKENS
+# =============================================================================
+
+
+def test_v090_beta10_deferrable_presets_15min_and_scheduler_places_in_cheapest_window(
+    fake_hass: Any,
+) -> None:
+    """15-minute native deferrable appliance presets place Dishwasher Eco in the cheapest overnight off-peak slot and inject exact kWh into load_add_slots."""
+    from custom_components.gridiq.const import (
+        CONF_DEF_APP1_EARLIEST_START,
+        CONF_DEF_APP1_LATEST_FINISH,
+        CONF_DEF_APP1_MODE,
+        CONF_DEF_APP1_NAME,
+        CONF_DEF_APP1_PRESET,
+        CONF_DEF_APP1_RECURRING,
+        DEF_MODE_NOTIFY_ONLY,
+    )
+    from custom_components.gridiq.engines.deferrable_loads import (
+        DEFERRABLE_PRESETS,
+        schedule_deferrable_appliances,
+    )
+
+    assert len(DEFERRABLE_PRESETS) == 11
+    assert len(DEFERRABLE_PRESETS["dishwasher_eco"]["steps_15m"]) == 12
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_DEF_APP1_NAME: "Dishwasher",
+            CONF_DEF_APP1_PRESET: "dishwasher_eco",
+            CONF_DEF_APP1_MODE: DEF_MODE_NOTIFY_ONLY,
+            CONF_DEF_APP1_EARLIEST_START: "22:00",
+            CONF_DEF_APP1_LATEST_FINISH: "07:00",
+            CONF_DEF_APP1_RECURRING: True,
+        },
+    )
+    start_dt = datetime.datetime(2027, 1, 2, 0, 0, 0)
+    now_dt = datetime.datetime(2027, 1, 2, 22, 0, 0)
+    imp_96 = [7.0 if (49 <= i <= 58) else 28.0 for i in range(96)]
+    exp_96 = [15.0] * 96
+    res = schedule_deferrable_appliances(
+        coord,
+        start_sim_dt=start_dt,
+        now=now_dt,
+        import_p_slots=imp_96,
+        export_p_slots=exp_96,
+        solar_kwh_slots=[0.0] * 96,
+        base_load_kwh_slots=[0.3] * 96,
+        slot_minutes=30,
+    )
+    assert res["configured_count"] == 1 and res["queued_count"] == 1
+    app_row = res["appliances"][0]
+    assert app_row["best_start_label"] == "00:30"
+    assert app_row["savings_p"] > 15.0
+    assert sum(res["load_add_slots"]) == pytest.approx(sum(DEFERRABLE_PRESETS["dishwasher_eco"]["steps_15m"]), abs=0.02)
+
+
+def test_v090_beta10_deferrable_interruptible_splits_across_cheapest_15min_european_slots(
+    fake_hass: Any,
+) -> None:
+    """Interruptible mode on 15-minute European tariffs splits a dehumidifier across non-contiguous cheapest quarter-hours."""
+    from custom_components.gridiq.const import (
+        CONF_DEF_APP1_DURATION_HRS,
+        CONF_DEF_APP1_EARLIEST_START,
+        CONF_DEF_APP1_LATEST_FINISH,
+        CONF_DEF_APP1_MODE,
+        CONF_DEF_APP1_NAME,
+        CONF_DEF_APP1_POWER_KW,
+        CONF_DEF_APP1_PRESET,
+        CONF_DEF_APP1_RECURRING,
+        DEF_MODE_INTERRUPTIBLE,
+    )
+    from custom_components.gridiq.engines.deferrable_loads import schedule_deferrable_appliances
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_DEF_APP1_NAME: "Dehumidifier",
+            CONF_DEF_APP1_PRESET: "custom",
+            CONF_DEF_APP1_POWER_KW: 0.4,
+            CONF_DEF_APP1_DURATION_HRS: 0.5,
+            CONF_DEF_APP1_MODE: DEF_MODE_INTERRUPTIBLE,
+            CONF_DEF_APP1_EARLIEST_START: "00:00",
+            CONF_DEF_APP1_LATEST_FINISH: "23:59",
+            CONF_DEF_APP1_RECURRING: True,
+        },
+    )
+    imp_192 = [30.0] * 192
+    imp_192[10] = 2.0
+    imp_192[52] = 1.0
+    res = schedule_deferrable_appliances(
+        coord,
+        start_sim_dt=datetime.datetime(2027, 1, 2, 0, 0, 0),
+        now=datetime.datetime(2027, 1, 2, 0, 0, 0),
+        import_p_slots=imp_192,
+        export_p_slots=[10.0] * 192,
+        solar_kwh_slots=[0.0] * 192,
+        base_load_kwh_slots=[0.1] * 192,
+        slot_minutes=15,
+    )
+    assert res["appliances"][0]["scheduled_slots_15m"] == [10, 52]
+
+
+def test_v090_beta10_passive_shelly_15min_cycle_learner_learns_and_activates_fingerprint(
+    fake_hass: Any,
+) -> None:
+    """Passive Shelly power sensor learner detects cycle start/end, builds a 15-min kWh curve, and auto-activates it over the preset."""
+    from custom_components.gridiq.const import (
+        CONF_DEF_APP1_NAME,
+        CONF_DEF_APP1_POWER_ENTITY,
+        CONF_DEF_APP1_PRESET,
+    )
+    from custom_components.gridiq.engines.deferrable_loads import (
+        get_configured_deferrable_appliances,
+        resolve_appliance_profile_15m,
+        update_deferrable_appliance_learner,
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_DEF_APP1_NAME: "Dishwasher",
+            CONF_DEF_APP1_PRESET: "dishwasher_eco",
+            CONF_DEF_APP1_POWER_ENTITY: "sensor.shelly_dishwasher_power",
+        },
+    )
+    t0 = datetime.datetime(2027, 1, 2, 10, 0, 0)
+    fake_hass.states.set("sensor.shelly_dishwasher_power", "1600", {"unit_of_measurement": "W"})
+    assert update_deferrable_appliance_learner(coord, now=t0) is False
+    fake_hass.states.set("sensor.shelly_dishwasher_power", "1600", {"unit_of_measurement": "W"})
+    assert update_deferrable_appliance_learner(coord, now=t0 + datetime.timedelta(minutes=14)) is False
+    fake_hass.states.set("sensor.shelly_dishwasher_power", "200", {"unit_of_measurement": "W"})
+    assert update_deferrable_appliance_learner(coord, now=t0 + datetime.timedelta(minutes=29)) is False
+    fake_hass.states.set("sensor.shelly_dishwasher_power", "2", {"unit_of_measurement": "W"})
+    assert update_deferrable_appliance_learner(coord, now=t0 + datetime.timedelta(minutes=30)) is False
+    assert update_deferrable_appliance_learner(coord, now=t0 + datetime.timedelta(minutes=41)) is True
+
+    app = get_configured_deferrable_appliances(coord.config)[0]
+    prof = resolve_appliance_profile_15m(coord, app)
+    assert prof["active_source"] == "learned"
+    assert prof["learned_cycles"] == 1
+    assert prof["total_kwh"] >= 0.35
+
+
+@pytest.mark.asyncio
+async def test_v090_beta10_deferrable_auto_resend_notification_on_shift_and_safe_switch_off(
+    fake_hass: Any,
+) -> None:
+    """When best start shifts >= 30 min, GridIQ resends push notification; switch mode never cuts power mid-cycle while Shelly > 15 W."""
+    from custom_components.gridiq.const import (
+        CONF_DEF_APP1_CONTROL_ENTITY,
+        CONF_DEF_APP1_MODE,
+        CONF_DEF_APP1_NAME,
+        CONF_DEF_APP1_NOTIFY_ON_SHIFT,
+        CONF_DEF_APP1_POWER_ENTITY,
+        CONF_DEF_APP1_PRESET,
+        DEF_MODE_SWITCH,
+    )
+    from custom_components.gridiq.engines.deferrable_loads import async_execute_deferrable_appliances
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("switch.shelly_washer", "on")
+    fake_hass.states.set("sensor.shelly_washer_power", "900", {"unit_of_measurement": "W"})
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_DEF_APP1_NAME: "Washer",
+            CONF_DEF_APP1_PRESET: "washer_30_40",
+            CONF_DEF_APP1_MODE: DEF_MODE_SWITCH,
+            CONF_DEF_APP1_CONTROL_ENTITY: "switch.shelly_washer",
+            CONF_DEF_APP1_POWER_ENTITY: "sensor.shelly_washer_power",
+            CONF_DEF_APP1_NOTIFY_ON_SHIFT: True,
+        },
+    )
+    coord.storage.data["deferrable_appliances"] = {
+        "profiles": {},
+        "active_learn": {},
+        "queue": {
+            "app1": {
+                "queued": True,
+                "last_notified_start_iso": "2027-01-03T02:30:00",
+                "gridiq_started_switch": True,
+                "started_end_iso": "2027-01-02T14:00:00",
+            }
+        },
+    }
+    coord.data["deferrable_appliances"] = {
+        "configured_count": 1,
+        "queued_count": 1,
+        "appliances": [
+            {
+                "slot_id": "app1",
+                "name": "Washer",
+                "scheduled": True,
+                "best_start_iso": "2027-01-03T13:30:00",
+                "best_end_iso": "2027-01-03T15:30:00",
+                "best_start_label": "13:30",
+                "best_end_label": "15:30",
+                "est_cost_p": 8.0,
+                "savings_p": 24.0,
+            }
+        ],
+    }
+
+    acts1 = await async_execute_deferrable_appliances(coord, now=datetime.datetime(2027, 1, 2, 14, 5, 0))
+    assert any(a.startswith("notify_shift:app1") for a in acts1)
+    assert fake_hass.states.get("switch.shelly_washer").state == "on"
+
+    fake_hass.states.set("sensor.shelly_washer_power", "3", {"unit_of_measurement": "W"})
+    acts2 = await async_execute_deferrable_appliances(coord, now=datetime.datetime(2027, 1, 2, 14, 15, 0))
+    assert "switch_off:app1" in acts2
+    assert fake_hass.states.get("switch.shelly_washer").state == "off"
+
+
+def test_v090_beta10_savings_ledger_conserved_load_prevents_actual_beating_best_possible(
+    fake_hass: Any,
+) -> None:
+    """When live AC load CT over-reads by ~5 kWh inside the cycling-loss band, conserved load reconciliation strips real cycling losses so Best Possible Oracle stays <= Actual."""
+    from custom_components.gridiq.engines.billing import empty_slot_actuals
+    from custom_components.gridiq.engines.savings_ledger import record_completed_day_ledger
+
+    coord = _make_coordinator(fake_hass, {"pv_coupling": "dc_coupled"})
+    coord.controls["battery_capacity"] = 75.3
+    coord.controls["min_target_soc"] = 10.0
+    coord.controls["max_grid_charge_soc"] = 100.0
+    coord.controls["max_charge_rate"] = 15.0
+    coord.controls["max_export_rate"] = 15.0
+    coord.controls["inverter_efficiency"] = 0.96
+    coord.controls["round_trip_efficiency"] = 0.96
+
+    slots = empty_slot_actuals()
+    for i in range(48):
+        slots[i]["has_data"] = True
+        slots[i]["pv_kwh"] = 0.0
+        slots[i]["load_kwh"] = 49.0 / 48.0
+        if i < 12:
+            slots[i]["start_soc"] = 20.0 + (70.0 * i / 12.0)
+            slots[i]["end_soc"] = 20.0 + (70.0 * (i + 1) / 12.0)
+        else:
+            slots[i]["start_soc"] = 90.0 - (70.0 * (i - 12) / 36.0)
+            slots[i]["end_soc"] = 90.0 - (70.0 * (i - 11) / 36.0)
+
+    prev_day = {
+        "date": "2027-01-01",
+        "spend_gbp": 0.60 + (49.3 * 0.07),
+        "rebate_gbp": 0.0,
+        "standing_charge_gbp": 0.60,
+        "import_kwh": 49.3,
+        "export_kwh": 0.0,
+        "start_soc_pct": 20.0,
+        "start_soc_slot": 0,
+        "end_soc_pct": 20.0,
+        "live_ticks": 288,
+        "shadow_ticks": 0,
+        "override_ticks": 0,
+        "slot_import_rates_p": [7.0 if i < 12 else 28.0 for i in range(48)],
+        "slot_export_rates_p": [15.0] * 48,
+        "slot_actuals": slots,
+    }
+    rec = record_completed_day_ledger(coord, prev_day)
+    assert rec is not None
+    assert rec["meter_vs_sensor_load_delta_kwh"] > 3.0
+    assert rec["oracle_net_gbp"] <= rec["actual_adj_net_gbp"] + 0.05
+
+
+def test_v090_beta10_ecoflow_discovers_gen1_powerkit_ecoflow_iot_entities(
+    fake_hass: Any,
+) -> None:
+    """EcoFlow adapter auto-discovers Gen 1 Power Hub / Power Kit sensors exposed via `ecoflow_iot`."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.inverters.ecoflow import EcoFlowInverterAdapter
+    from custom_components.gridiq.const import CONF_BATTERY_SOC, CONF_PV_POWER
+
+    ent_reg = er.async_get(fake_hass)
+    for eid, st, dc, unit in (
+        ("sensor.ecoflow_power_hub_battery_soc", "78", "battery", "%"),
+        ("sensor.ecoflow_power_hub_solar_in_power", "420", "power", "W"),
+    ):
+        fake_hass.states.set(eid, st, {"device_class": dc, "unit_of_measurement": unit})
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain="sensor", platform="ecoflow_iot",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="pk1",
+            original_name=eid, name=None, device_class=dc, original_device_class=dc,
+            unit_of_measurement=unit,
+        )
+    adp = EcoFlowInverterAdapter()
+    assert adp.is_available(fake_hass) is True
+    disc = adp.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.ecoflow_power_hub_battery_soc"
+    assert disc[CONF_PV_POWER] == "sensor.ecoflow_power_hub_solar_in_power"
+
+
+def test_v090_beta10_smart_loads_schema_ordering_submenu_and_frontend_curve_editor() -> None:
+    """Load 1 Stage 2 & Stage 3 sit right under Load 1 (before Load 2), Smart Loads opens clean 2-option sub-menu, and Energy card renders editable 15-min appliance bars."""
+    from custom_components.gridiq.config_flow import _smart_loads_schema
+    from custom_components.gridiq.const import (
+        CONF_SMART_LOAD1_STAGE2_SWITCH,
+        CONF_SMART_LOAD1_SWITCH,
+        CONF_SMART_LOAD2_SWITCH,
+    )
+
+    keys = [k.schema if hasattr(k, "schema") else k for k in _smart_loads_schema({}).schema]
+    assert keys.index(CONF_SMART_LOAD1_SWITCH) < keys.index(CONF_SMART_LOAD1_STAGE2_SWITCH) < keys.index(CONF_SMART_LOAD2_SWITCH)
+
+    root_dir = Path(__file__).resolve().parents[1]
+    ec_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    for tok in (
+        "Scheduled Appliance Profiles (15-Min)",
+        "data-def-bar-slot",
+        "data-def-save-bars",
+        "data-def-queue",
+        "gridiq/save_deferrable_profile",
+    ):
+        assert tok in ec_js, f"Missing {tok!r} in gridiq-energy-card.js"
+
+
+def test_v090_beta10_docs_and_readme_badge_parity() -> None:
+    """COMPARING_GRIDIQ.md reflects live Forward-Scheduled Flexible Appliances support and README pytest badge matches exact count."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    cmp_md = (root_dir / "docs" / "COMPARING_GRIDIQ.md").read_text(encoding="utf-8")
+    rm_md = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+
+    assert "15-min presets + passive Shelly cycle learning" in cmp_md
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm_md
     assert f"**{actual_tests} `pytest` tests**" in rm_md

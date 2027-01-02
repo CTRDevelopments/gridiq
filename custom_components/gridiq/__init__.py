@@ -906,6 +906,7 @@ def _ws_get_config(
             "phase_assist": coordinator.data.get("phase_assist_attrs"),
             "capacity_tariff": coordinator.data.get("capacity_tariff"),
             "smart_loads": coordinator.data.get("smart_loads_attrs"),
+            "deferrable_appliances": coordinator.data.get("deferrable_appliances"),
             "offgrid_generator": coordinator.data.get("offgrid_generator"),
             "latest_decision_event": coordinator.data.get("latest_decision_event"),
             "commissioning": get_commissioning_state(coordinator),
@@ -2308,6 +2309,137 @@ async def _ws_set_thermal_learning(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "gridiq/get_deferrable_appliances",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_get_deferrable_appliances(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return all configured deferrable appliances, 15-min curves, and optimal slots."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    connection.send_result(
+        msg["id"],
+        coordinator.data.get("deferrable_appliances")
+        or {"configured_count": 0, "queued_count": 0, "appliances": []},
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/queue_deferrable_appliance",
+        vol.Optional("entry_id"): str,
+        vol.Required("slot_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_queue_deferrable_appliance(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Queue a deferrable appliance for its next optimal slot and notify."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    from .engines.deferrable_loads import async_queue_deferrable_appliance
+
+    res = await async_queue_deferrable_appliance(coordinator, str(msg["slot_id"]))
+    coordinator.async_set_updated_data(coordinator.data)
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/cancel_deferrable_appliance",
+        vol.Optional("entry_id"): str,
+        vol.Required("slot_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_cancel_deferrable_appliance(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Cancel a queued deferrable appliance."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    from .engines.deferrable_loads import async_cancel_deferrable_appliance
+
+    res = await async_cancel_deferrable_appliance(coordinator, str(msg["slot_id"]))
+    coordinator.async_set_updated_data(coordinator.data)
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/save_deferrable_profile",
+        vol.Optional("entry_id"): str,
+        vol.Required("slot_id"): str,
+        vol.Optional("profile_mode"): str,
+        vol.Optional("custom_steps_15m"): [vol.Coerce(float)],
+    }
+)
+@websocket_api.async_response
+async def _ws_save_deferrable_profile(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Save custom 15-minute bar curve or active profile mode for a deferrable appliance."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    from .engines.deferrable_loads import async_save_deferrable_profile
+
+    res = await async_save_deferrable_profile(
+        coordinator,
+        str(msg["slot_id"]),
+        profile_mode=msg.get("profile_mode"),
+        custom_steps_15m=msg.get("custom_steps_15m"),
+    )
+    coordinator.async_set_updated_data(coordinator.data)
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/reset_deferrable_profile",
+        vol.Optional("entry_id"): str,
+        vol.Required("slot_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_reset_deferrable_profile(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Reset passive learned Shelly cycles for a deferrable appliance back to preset."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    from .engines.deferrable_loads import async_save_deferrable_profile
+
+    res = await async_save_deferrable_profile(
+        coordinator,
+        str(msg["slot_id"]),
+        profile_mode="auto",
+        reset_learned=True,
+    )
+    coordinator.async_set_updated_data(coordinator.data)
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "gridiq/set_space_heating_pause",
         vol.Optional("entry_id"): str,
         vol.Required("pause"): bool,
@@ -2536,6 +2668,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/set_thermal_learning", _ws_set_thermal_learning),
         ("gridiq/set_coupled_thermal_execute", _ws_set_coupled_thermal_execute),
         ("gridiq/set_space_heating_pause", _ws_set_space_heating_pause),
+        ("gridiq/get_deferrable_appliances", _ws_get_deferrable_appliances),
+        ("gridiq/queue_deferrable_appliance", _ws_queue_deferrable_appliance),
+        ("gridiq/cancel_deferrable_appliance", _ws_cancel_deferrable_appliance),
+        ("gridiq/save_deferrable_profile", _ws_save_deferrable_profile),
+        ("gridiq/reset_deferrable_profile", _ws_reset_deferrable_profile),
         ("gridiq/log_gen_service", _ws_log_gen_service),
         ("gridiq/get_plan_explainer_info", _ws_get_plan_explainer_info),
         ("gridiq/ask_plan_explainer", _ws_ask_plan_explainer),

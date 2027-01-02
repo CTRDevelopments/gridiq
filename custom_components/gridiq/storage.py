@@ -156,6 +156,7 @@ def _default_data() -> dict[str, Any]:
         "ev_calibration": {"state": "idle"},
         # Verified Daily Savings & End-of-Day Hindsight Score Ledger (rolling 365 days)
         "savings_ledger": [],
+        "deferrable_appliances": {"profiles": {}, "queue": {}, "active_learn": {}},
         # Native HA Energy Dashboard daily battery & whole-home kWh integrators
         "battery_energy_date": "",
         "today_battery_charge_kwh": 0.0,

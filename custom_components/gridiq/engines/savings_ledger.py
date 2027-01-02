@@ -298,20 +298,23 @@ def solve_hindsight_oracle_day(
     battery_dc_rte: float,
     wear_cost_p: float,
     refill_rate_gbp_per_kwh: float,
+    pv_coupling: str = "ac_coupled",
 ) -> dict[str, float]:
     """Counterfactual 3: Perfect-Hindsight 48-slot DP Oracle with identical SoC normalization."""
     cap = max(1.0, float(battery_cap_kwh))
     floor = max(0.0, min(cap, float(floor_kwh)))
     max_grid_cap = max(floor, min(cap, float(max_grid_charge_kwh)))
+    inv_e = max(0.5, float(inverter_eff))
     eta_bat = math.sqrt(max(0.5, float(battery_dc_rte)))
-    eta_ch = max(0.5, float(inverter_eff)) * eta_bat
-    eta_dis = max(0.5, float(inverter_eff)) * eta_bat
+    eta_ch = inv_e * eta_bat
+    eta_dis = inv_e * eta_bat
+    is_dc_coupled = str(pv_coupling or "").strip().lower() == "dc_coupled"
     max_ch_slot = max(0.5, float(max_charge_kw)) * 0.5
     max_exp_slot = max(0.5, float(max_export_kw)) * 0.5
     wear = max(0.0, float(wear_cost_p))
     refill_p = float(refill_rate_gbp_per_kwh) * 100.0
 
-    n_steps = 50
+    n_steps = 100
     span = max(0.5, cap - floor)
     step_kwh = span / n_steps
     soc_grid = [floor + s * step_kwh for s in range(n_steps + 1)]
@@ -343,10 +346,20 @@ def solve_hindsight_oracle_day(
             for ns in range(lo, hi + 1):
                 delta_soc = soc_grid[ns] - soc_now
                 if delta_soc > 1e-6:
-                    ac_needed_for_batt = delta_soc / eta_ch
-                    if ac_needed_for_batt > max_ch_slot + 1e-6:
-                        continue
-                    grid_net = ac_needed_for_batt - net_pv
+                    # On DC-coupled MPPT systems, surplus solar charges battery on DC bus (eta_bat only)
+                    if is_dc_coupled and net_pv > 0.0:
+                        dc_from_pv = min(delta_soc, net_pv * eta_bat)
+                        pv_used_ac = dc_from_pv / eta_bat
+                        rem_dc = max(0.0, delta_soc - dc_from_pv)
+                        ac_from_grid = rem_dc / eta_ch
+                        if (pv_used_ac + ac_from_grid) > max_ch_slot + 1e-6:
+                            continue
+                        grid_net = ac_from_grid - max(0.0, net_pv - pv_used_ac)
+                    else:
+                        ac_needed_for_batt = delta_soc / eta_ch
+                        if ac_needed_for_batt > max_ch_slot + 1e-6:
+                            continue
+                        grid_net = ac_needed_for_batt - net_pv
                     if grid_net > 1e-6 and ns > max_grid_idx and s <= max_grid_idx:
                         continue
                     slot_wear = delta_soc * wear
@@ -386,7 +399,13 @@ def solve_hindsight_oracle_day(
         delta_soc = soc_grid[ns] - soc_grid[cur_s]
         net_pv = max(0.0, float(solar_48[t])) - max(0.0, float(load_48[t]))
         if delta_soc > 1e-6:
-            grid_net = (delta_soc / eta_ch) - net_pv
+            if is_dc_coupled and net_pv > 0.0:
+                dc_from_pv = min(delta_soc, net_pv * eta_bat)
+                pv_used_ac = dc_from_pv / eta_bat
+                rem_dc = max(0.0, delta_soc - dc_from_pv)
+                grid_net = (rem_dc / eta_ch) - max(0.0, net_pv - pv_used_ac)
+            else:
+                grid_net = (delta_soc / eta_ch) - net_pv
         elif delta_soc < -1e-6:
             grid_net = -net_pv - ((-delta_soc) * eta_dis)
         else:
@@ -470,6 +489,8 @@ def compute_daily_hindsight_entry(
     standard_unit_rate_p: float | None = None,
     standard_standing_charge_p: float | None = None,
     standard_tariff_label: str = "Standard Variable (SVT)",
+    pv_coupling: str = "ac_coupled",
+    meter_vs_sensor_load_delta_kwh: float = 0.0,
 ) -> dict[str, Any]:
     """Compute a complete verified daily savings & end-of-day hindsight score record."""
     cap = max(1.0, float(battery_cap_kwh))
@@ -532,6 +553,7 @@ def compute_daily_hindsight_entry(
         battery_dc_rte=battery_dc_rte,
         wear_cost_p=0.0,
         refill_rate_gbp_per_kwh=refill_rate_gbp,
+        pv_coupling=pv_coupling,
     )
 
     # Timing-invariant Standard Variable flat-rate benchmark (No Solar / No Battery)
@@ -694,6 +716,7 @@ def compute_daily_hindsight_entry(
         "shadow_potential_gbp": shadow_potential_gbp,
         "reason_code": reason_code,
         "reason_label": reason_label,
+        "meter_vs_sensor_load_delta_kwh": round(float(meter_vs_sensor_load_delta_kwh), 2),
         "tariff_actuals": tariff_actuals,
     }
 
@@ -848,6 +871,7 @@ def record_completed_day_ledger(
     # - NEVER scale UP into the cycling-loss band, because that injects real battery heat losses
     #   into load_48 and causes the Hindsight Oracle to pay RTE losses twice!
     raw_load_total = sum(load_48)
+    meter_vs_sensor_delta_kwh = 0.0
     if not is_partial_day and raw_load_total > 0.5 and (import_kwh > 0.1 or export_kwh > 0.1):
         eta_one = max(0.5, inv_eff * math.sqrt(max(0.5, dc_rte)))
         eta_rt = max(0.55, min(0.99, eta_one * eta_one))
@@ -855,14 +879,53 @@ def record_completed_day_ledger(
         batt_ac_delivered = (delta_soc_kwh * eta_one) if delta_soc_kwh >= 0.0 else (delta_soc_kwh / eta_one)
         metered_upper_kwh = import_kwh - export_kwh + sum(solar_48) + batt_ac_delivered
         if metered_upper_kwh > 0.5:
-            scale = metered_upper_kwh / raw_load_total
-            if 0.65 <= scale < 0.99:
-                load_48 = [round(v * scale, 5) for v in load_48]
-            elif scale > 1.0:
+            # Estimate real battery cycling heat losses from continuous per-slot SoC trajectory
+            # (requiring >= 4 continuous moving slots so sparse/discontinuous synthetic fixtures
+            # are not over-deducted).
+            slot_chg_dc = 0.0
+            slot_dis_dc = 0.0
+            continuous_moving_slots = 0
+            if has_48_slots:
+                prev_end_soc: float | None = None
+                for s_rec in slots:
+                    if not isinstance(s_rec, dict):
+                        continue
+                    s0 = s_rec.get("start_soc")
+                    s1 = s_rec.get("end_soc")
+                    if s0 is not None and s1 is not None:
+                        try:
+                            f0, f1 = float(s0), float(s1)
+                            is_cont = prev_end_soc is None or abs(f0 - prev_end_soc) <= 5.0
+                            prev_end_soc = f1
+                            d_pct = f1 - f0
+                            if is_cont and abs(d_pct) >= 0.05:
+                                continuous_moving_slots += 1
+                                d_kwh = (d_pct / 100.0) * cap_kwh
+                                if d_kwh > 0.0:
+                                    slot_chg_dc += d_kwh
+                                else:
+                                    slot_dis_dc += -d_kwh
+                        except (TypeError, ValueError):
+                            pass
+
+            if continuous_moving_slots >= 4 and (slot_chg_dc + slot_dis_dc) > 1.0:
+                est_cycle_loss_kwh = (
+                    slot_chg_dc * ((1.0 / eta_one) - 1.0)
+                    + slot_dis_dc * (1.0 - eta_one)
+                )
+                conserved_ceiling_kwh = max(0.5, metered_upper_kwh - est_cycle_loss_kwh)
+            else:
+                conserved_ceiling_kwh = metered_upper_kwh
+
+            meter_vs_sensor_delta_kwh = round(raw_load_total - conserved_ceiling_kwh, 3)
+            if raw_load_total > conserved_ceiling_kwh * 1.01:
+                down_scale = conserved_ceiling_kwh / raw_load_total
+                if 0.65 <= down_scale < 0.995:
+                    load_48 = [round(v * down_scale, 5) for v in load_48]
+            elif raw_load_total < metered_upper_kwh:
                 soc_span_kwh = ((max(observed_socs) - min(observed_socs)) / 100.0) * cap_kwh
                 plausible_cycle_kwh = max(soc_span_kwh, min(cap_kwh * 1.5, import_kwh + export_kwh))
-                est_cycle_loss_kwh = plausible_cycle_kwh * (1.0 - eta_rt)
-                net_load_floor_kwh = max(0.5, metered_upper_kwh - est_cycle_loss_kwh)
+                net_load_floor_kwh = max(0.5, metered_upper_kwh - plausible_cycle_kwh * (1.0 - eta_rt))
                 if raw_load_total < net_load_floor_kwh * 0.95:
                     up_scale = net_load_floor_kwh / raw_load_total
                     if 1.01 <= up_scale <= 1.35:
@@ -920,6 +983,8 @@ def record_completed_day_ledger(
         standard_unit_rate_p=std_bench["unit_rate_p"],
         standard_standing_charge_p=std_bench["standing_charge_p"],
         standard_tariff_label=std_bench["label"],
+        pv_coupling=str(coordinator.config.get("pv_coupling") or "ac_coupled"),
+        meter_vs_sensor_load_delta_kwh=meter_vs_sensor_delta_kwh,
     )
 
     coordinator.storage.upsert_savings_ledger_entry(entry)

@@ -65,6 +65,7 @@ _LOGGER = logging.getLogger(__name__)
 _ECOFLOW_PLATFORMS: tuple[str, ...] = (
     "ecoflow_energy",
     "ecoflow_cloud",
+    "ecoflow_iot",
     "ecoflow_local",
     "ecoflow_api",
     "ecoflow",
@@ -74,6 +75,10 @@ _ECOFLOW_TOKENS: tuple[str, ...] = (
     "ecoflow",
     "powerocean",
     "powerstream",
+    "powerkit",
+    "power_kit",
+    "power_hub",
+    "powerhub",
     "delta_pro",
     "delta_2",
     "delta_3",

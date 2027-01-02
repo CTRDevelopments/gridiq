@@ -2867,6 +2867,34 @@ async def async_run_simulation(
         solar_horizon_p10[idx] = min(solar_horizon[idx], solcast_hourly_p10[hr_idx] / float(slots_per_hr))
         solar_horizon_p90[idx] = max(solar_horizon[idx], solcast_hourly_p90[hr_idx] / float(slots_per_hr))
 
+    # Schedule forward-scheduled deferrable appliances (15m native) and add queued kWh into load_horizon
+    try:
+        from .deferrable_loads import schedule_deferrable_appliances
+
+        _def_pa_soft = None
+        _def_fuse_a = float(controls.get("main_fuse_amps", 0.0) or 0.0)
+        if _def_fuse_a > 0.0:
+            _def_pa_soft = (_def_fuse_a * 230.0 / 1000.0) * (1.0 - (float(controls.get("phase_assist_margin_pct", 10.0) or 10.0) / 100.0))
+        _def_res = schedule_deferrable_appliances(
+            coordinator,
+            start_sim_dt=start_sim_dt,
+            now=now,
+            import_p_slots=active_rates.import_p[:num_slots],
+            export_p_slots=active_rates.export_p[:num_slots],
+            solar_kwh_slots=solar_horizon,
+            base_load_kwh_slots=load_horizon,
+            slot_minutes=active_slot_min,
+            fuse_soft_phase_kw=_def_pa_soft,
+        )
+        _def_adds = _def_res.get("load_add_slots") or []
+        for idx_d in range(min(num_slots, len(_def_adds))):
+            add_kwh = float(_def_adds[idx_d] or 0.0)
+            if add_kwh > 0.0:
+                load_horizon[idx_d] += add_kwh
+                load_horizon_p10[idx_d] += add_kwh
+    except Exception as _def_err:  # noqa: BLE001
+        _LOGGER.debug("GridIQ deferrable appliance scheduler skipped: %s", _def_err)
+
     t_now = 0 if test_override_active else clock_slot
     slot_sec = float(active_slot_min * 60)
     elapsed_in_slot_sec = ((now.minute % active_slot_min) * 60) + now.second

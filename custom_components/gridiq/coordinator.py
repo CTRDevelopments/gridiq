@@ -1599,6 +1599,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("Failed smart loads handback on unload: %s", err)
+        try:
+            from .engines.deferrable_loads import async_handback_deferrable_appliances
+
+            await async_handback_deferrable_appliances(
+                self, reason="GridIQ Removed" if is_removal else "GridIQ Unloaded"
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed deferrable appliances handback on unload: %s", err)
 
         if self.heat_pump_enabled:
             if self.storage.get_calibration_test().get("active"):
@@ -2609,6 +2617,22 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             from .engines.battery_learner import update_battery_learning
 
             update_battery_learning(self, now)
+            try:
+                from .engines.deferrable_loads import (
+                    async_execute_deferrable_appliances,
+                    update_deferrable_appliance_learner,
+                )
+                from .engines.load_forecaster import get_shadow_mode_status
+
+                if update_deferrable_appliance_learner(self, now):
+                    await self.storage.async_save()
+                await async_execute_deferrable_appliances(
+                    self,
+                    now=now,
+                    shadow_active=bool(get_shadow_mode_status(self, now=now).get("active", False)),
+                )
+            except Exception as _def_rt_err:  # noqa: BLE001
+                _LOGGER.debug("GridIQ deferrable appliance runtime skipped: %s", _def_rt_err)
         except ImportError:
             _LOGGER.debug("GridIQ battery learner module not yet installed")
 

@@ -13084,9 +13084,74 @@ export function registerEnergyCard(shared) {
         );
       }
 
+      const defMeta = (this._wsMeta && this._wsMeta.deferrable_appliances) || null;
+      const defApps = (defMeta && Array.isArray(defMeta.appliances)) ? defMeta.appliances : [];
+      let defAccHtml = '';
+      if (defApps.length > 0) {
+        const learnedCnt = defApps.filter((a) => a.profile && Number(a.profile.learned_cycles || 0) > 0).length;
+        const queuedCnt = defApps.filter((a) => a.scheduled).length;
+        const defSum = `${defApps.length} configured · ${queuedCnt} scheduled · ${learnedCnt} learned (15m)`;
+        const defBody = defApps.map((a) => {
+          const p = a.profile || {};
+          const activeSteps = Array.isArray(p.active_steps_15m) ? p.active_steps_15m : [];
+          const presetSteps = Array.isArray(p.preset_steps_15m) ? p.preset_steps_15m : [];
+          const maxKwh = Math.max(0.15, ...activeSteps, ...presetSteps);
+          const srcLbl = p.active_source === 'learned'
+            ? `Learned (${p.learned_cycles} cycle${p.learned_cycles === 1 ? '' : 's'})`
+            : (p.active_source === 'custom' ? 'Custom Edited' : 'Built-In Preset');
+          const barsHtml = activeSteps.map((val, idx) => {
+            const pctH = Math.max(4, Math.min(100, Math.round((val / maxKwh) * 100)));
+            const preV = presetSteps[idx] != null ? Number(presetSteps[idx]) : 0;
+            const preH = Math.max(0, Math.min(100, Math.round((preV / maxKwh) * 100)));
+            const kwVal = (Number(val) * 4).toFixed(2);
+            const mLbl = `${idx * 15}m`;
+            return `<div style="flex:1;min-width:14px;display:flex;flex-direction:column;align-items:center;gap:2px;" title="${mLbl}: ${kwVal} kW (${Number(val).toFixed(2)} kWh)">
+              <div style="position:relative;width:100%;height:56px;display:flex;align-items:flex-end;justify-content:center;background:rgba(255,255,255,0.03);border-radius:4px;">
+                ${preH > 0 ? `<div style="position:absolute;bottom:0;left:1px;right:1px;height:${preH}%;border:1px dashed rgba(148,163,184,0.45);border-bottom:none;border-radius:3px 3px 0 0;pointer-events:none;"></div>` : ''}
+                <div style="width:76%;height:${pctH}%;background:${p.active_source === 'learned' ? 'var(--giq-green-txt)' : (p.active_source === 'custom' ? 'var(--giq-amber-txt)' : 'var(--giq-cyan-txt)')};opacity:0.85;border-radius:3px 3px 0 0;"></div>
+              </div>
+              <input type="number" step="0.05" min="0" max="4" value="${Number(val).toFixed(2)}" data-def-bar-slot="${this._escHtml(a.slot_id)}" data-def-bar-idx="${idx}" style="width:100%;max-width:44px;font-size:9.5px;padding:1px 2px;text-align:center;background:var(--giq-surf-1);color:var(--giq-ink);border:1px solid var(--giq-bdr-1);border-radius:4px;" />
+            </div>`;
+          }).join('');
+          return `<div style="padding:10px 12px;border-radius:10px;background:var(--giq-surf-2);border:1px solid var(--giq-bdr-1);margin-bottom:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <div>
+                <strong style="font-size:12.5px;color:var(--giq-ink);">${this._escHtml(a.name)}</strong>
+                <span style="font-size:11px;color:var(--giq-text-mid);margin-left:6px;">${this._escHtml(srcLbl)} · ${Number(p.total_kwh || 0).toFixed(2)} kWh · ${(Number(p.duration_min || 0) / 60).toFixed(2)}h</span>
+              </div>
+              <div style="display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap;">
+                <select class="ctrl-select" style="font-size:11px;padding:3px 6px;height:auto;" data-def-mode-slot="${this._escHtml(a.slot_id)}">
+                  <option value="auto" ${p.profile_mode === 'auto' ? 'selected' : ''}>Auto (Learned)</option>
+                  <option value="preset" ${p.profile_mode === 'preset' ? 'selected' : ''}>Preset</option>
+                  <option value="custom" ${p.profile_mode === 'custom' ? 'selected' : ''}>Custom</option>
+                </select>
+                ${a.queued
+                  ? `<button type="button" class="pill-btn" data-def-cancel="${this._escHtml(a.slot_id)}">Cancel Queue</button>`
+                  : `<button type="button" class="pill-btn" style="background:rgba(56,189,248,0.16);border-color:rgba(56,189,248,0.4);color:var(--giq-cyan-txt);" data-def-queue="${this._escHtml(a.slot_id)}">Queue Next (${this._escHtml(a.best_start_label || '—')})</button>`}
+                <button type="button" class="pill-btn" data-def-save-bars="${this._escHtml(a.slot_id)}">Save Curve</button>
+                ${Number(p.learned_cycles || 0) > 0 ? `<button type="button" class="pill-btn" data-def-reset="${this._escHtml(a.slot_id)}">Reset Learned</button>` : ''}
+              </div>
+            </div>
+            <div style="font-size:10.5px;color:var(--giq-text-mid);margin-bottom:6px;">
+              Window ${this._escHtml(a.earliest_start)}–${this._escHtml(a.latest_finish)} · <strong>${this._escHtml(a.status)}</strong>${Number(a.savings_p || 0) > 0 ? ` · Est. ${Number(a.est_cost_p || 0).toFixed(0)}p (saves ~${Number(a.savings_p).toFixed(0)}p vs now)` : ''} · Dashed outline = preset, boxes below = editable 15-min kWh
+            </div>
+            <div style="display:flex;gap:4px;overflow-x:auto;padding-bottom:2px;" data-def-bars-wrap="${this._escHtml(a.slot_id)}">${barsHtml}</div>
+          </div>`;
+        }).join('');
+        defAccHtml = wrapLearnAcc(
+          'appliances',
+          'Scheduled Appliance Profiles (15-Min)',
+          defSum,
+          Boolean(cs.appliances),
+          defBody,
+          queuedCnt > 0 ? 'ok' : ''
+        );
+      }
+
       return [
         wrapLearnAcc('learning', 'Battery Health &amp; Learning', learnSummary, Boolean(cs.learning), learnBody, applyLearnedOn ? 'ok' : ''),
         wrapLearnAcc('load', 'Household Load Learning', loadSummary, Boolean(cs.load), loadBody, smartLoadOn ? 'ok' : ''),
+        defAccHtml,
         skyAccHtml,
         stringDoctorAccHtml,
       ].join('');
@@ -13549,6 +13614,64 @@ export function registerEnergyCard(shared) {
       });
 
 
+      bodyEl.querySelectorAll('[data-def-queue]').forEach((btn) => btn.addEventListener('click', async () => {
+        const sid = btn.dataset.defQueue || '';
+        if (!sid || !this._hass) return;
+        try {
+          const payload = { type: 'gridiq/queue_deferrable_appliance', slot_id: sid };
+          if (this._wsMeta && this._wsMeta.entry_id) payload.entry_id = this._wsMeta.entry_id;
+          const res = await this._hass.callWS(payload);
+          if (res && res.payload && this._wsMeta) this._wsMeta.deferrable_appliances = res.payload;
+          this._render();
+        } catch (_) {}
+      }));
+      bodyEl.querySelectorAll('[data-def-cancel]').forEach((btn) => btn.addEventListener('click', async () => {
+        const sid = btn.dataset.defCancel || '';
+        if (!sid || !this._hass) return;
+        try {
+          const payload = { type: 'gridiq/cancel_deferrable_appliance', slot_id: sid };
+          if (this._wsMeta && this._wsMeta.entry_id) payload.entry_id = this._wsMeta.entry_id;
+          const res = await this._hass.callWS(payload);
+          if (res && res.payload && this._wsMeta) this._wsMeta.deferrable_appliances = res.payload;
+          this._render();
+        } catch (_) {}
+      }));
+      bodyEl.querySelectorAll('[data-def-mode-slot]').forEach((sel) => sel.addEventListener('change', async () => {
+        const sid = sel.dataset.defModeSlot || '';
+        if (!sid || !this._hass) return;
+        try {
+          const payload = { type: 'gridiq/save_deferrable_profile', slot_id: sid, profile_mode: sel.value };
+          if (this._wsMeta && this._wsMeta.entry_id) payload.entry_id = this._wsMeta.entry_id;
+          const res = await this._hass.callWS(payload);
+          if (res && res.payload && this._wsMeta) this._wsMeta.deferrable_appliances = res.payload;
+          this._render();
+        } catch (_) {}
+      }));
+      bodyEl.querySelectorAll('[data-def-save-bars]').forEach((btn) => btn.addEventListener('click', async () => {
+        const sid = btn.dataset.defSaveBars || '';
+        if (!sid || !this._hass) return;
+        const inputs = bodyEl.querySelectorAll(`[data-def-bar-slot="${sid}"]`);
+        const vals = Array.from(inputs).map((inp) => Math.max(0, Number(inp.value) || 0));
+        if (!vals.length) return;
+        try {
+          const payload = { type: 'gridiq/save_deferrable_profile', slot_id: sid, profile_mode: 'custom', custom_steps_15m: vals };
+          if (this._wsMeta && this._wsMeta.entry_id) payload.entry_id = this._wsMeta.entry_id;
+          const res = await this._hass.callWS(payload);
+          if (res && res.payload && this._wsMeta) this._wsMeta.deferrable_appliances = res.payload;
+          this._render();
+        } catch (_) {}
+      }));
+      bodyEl.querySelectorAll('[data-def-reset]').forEach((btn) => btn.addEventListener('click', async () => {
+        const sid = btn.dataset.defReset || '';
+        if (!sid || !this._hass) return;
+        try {
+          const payload = { type: 'gridiq/reset_deferrable_profile', slot_id: sid };
+          if (this._wsMeta && this._wsMeta.entry_id) payload.entry_id = this._wsMeta.entry_id;
+          const res = await this._hass.callWS(payload);
+          if (res && res.payload && this._wsMeta) this._wsMeta.deferrable_appliances = res.payload;
+          this._render();
+        } catch (_) {}
+      }));
       bodyEl.querySelectorAll('[data-load-day]').forEach((btn) => btn.addEventListener('click', () => {
         this._loadDayView = btn.dataset.loadDay;
         this._lastWatchedSig = '';

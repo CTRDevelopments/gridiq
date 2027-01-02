@@ -402,6 +402,70 @@ from .const import (
     CONF_SMART_LOAD1_STAGE3_POWER_KW,
     CONF_SMART_LOAD1_STAGE3_SWITCH,
     CONF_SMART_LOAD1_SWITCH,
+    CONF_DEF_APP1_CONTROL_ENTITY,
+    CONF_DEF_APP1_DURATION_HRS,
+    CONF_DEF_APP1_EARLIEST_START,
+    CONF_DEF_APP1_LATEST_FINISH,
+    CONF_DEF_APP1_MODE,
+    CONF_DEF_APP1_NAME,
+    CONF_DEF_APP1_NOTIFY_ON_QUEUE,
+    CONF_DEF_APP1_NOTIFY_ON_SHIFT,
+    CONF_DEF_APP1_NOTIFY_ON_START,
+    CONF_DEF_APP1_PHASE,
+    CONF_DEF_APP1_POWER_ENTITY,
+    CONF_DEF_APP1_POWER_KW,
+    CONF_DEF_APP1_PRESET,
+    CONF_DEF_APP1_READY_ENTITY,
+    CONF_DEF_APP1_RECURRING,
+    CONF_DEF_APP2_CONTROL_ENTITY,
+    CONF_DEF_APP2_DURATION_HRS,
+    CONF_DEF_APP2_EARLIEST_START,
+    CONF_DEF_APP2_LATEST_FINISH,
+    CONF_DEF_APP2_MODE,
+    CONF_DEF_APP2_NAME,
+    CONF_DEF_APP2_NOTIFY_ON_QUEUE,
+    CONF_DEF_APP2_NOTIFY_ON_SHIFT,
+    CONF_DEF_APP2_NOTIFY_ON_START,
+    CONF_DEF_APP2_PHASE,
+    CONF_DEF_APP2_POWER_ENTITY,
+    CONF_DEF_APP2_POWER_KW,
+    CONF_DEF_APP2_PRESET,
+    CONF_DEF_APP2_READY_ENTITY,
+    CONF_DEF_APP2_RECURRING,
+    CONF_DEF_APP3_CONTROL_ENTITY,
+    CONF_DEF_APP3_DURATION_HRS,
+    CONF_DEF_APP3_EARLIEST_START,
+    CONF_DEF_APP3_LATEST_FINISH,
+    CONF_DEF_APP3_MODE,
+    CONF_DEF_APP3_NAME,
+    CONF_DEF_APP3_NOTIFY_ON_QUEUE,
+    CONF_DEF_APP3_NOTIFY_ON_SHIFT,
+    CONF_DEF_APP3_NOTIFY_ON_START,
+    CONF_DEF_APP3_PHASE,
+    CONF_DEF_APP3_POWER_ENTITY,
+    CONF_DEF_APP3_POWER_KW,
+    CONF_DEF_APP3_PRESET,
+    CONF_DEF_APP3_READY_ENTITY,
+    CONF_DEF_APP3_RECURRING,
+    CONF_DEF_APP4_CONTROL_ENTITY,
+    CONF_DEF_APP4_DURATION_HRS,
+    CONF_DEF_APP4_EARLIEST_START,
+    CONF_DEF_APP4_LATEST_FINISH,
+    CONF_DEF_APP4_MODE,
+    CONF_DEF_APP4_NAME,
+    CONF_DEF_APP4_NOTIFY_ON_QUEUE,
+    CONF_DEF_APP4_NOTIFY_ON_SHIFT,
+    CONF_DEF_APP4_NOTIFY_ON_START,
+    CONF_DEF_APP4_PHASE,
+    CONF_DEF_APP4_POWER_ENTITY,
+    CONF_DEF_APP4_POWER_KW,
+    CONF_DEF_APP4_PRESET,
+    CONF_DEF_APP4_READY_ENTITY,
+    CONF_DEF_APP4_RECURRING,
+    DEF_MODE_BUTTON_SCRIPT,
+    DEF_MODE_INTERRUPTIBLE,
+    DEF_MODE_NOTIFY_ONLY,
+    DEF_MODE_SWITCH,
     CONF_SMART_LOAD2_NAME,
     CONF_SMART_LOAD2_PHASE,
     CONF_SMART_LOAD2_POWER_ENTITY,
@@ -3832,7 +3896,7 @@ def _smart_loads_schema(defaults: dict[str, Any]) -> vol.Schema:
             CONF_SMART_LOAD3_PRIORITY, "3",
         ),
     )
-    for k_name, k_sw, k_kw, k_peid, k_ph, k_role, k_pri, def_pri in specs:
+    for idx_s, (k_name, k_sw, k_kw, k_peid, k_ph, k_role, k_pri, def_pri) in enumerate(specs, start=1):
         schema.update(
             {
                 vol.Optional(k_name, description=_opt_suggested(defaults, k_name)): selector.TextSelector(),
@@ -3866,31 +3930,99 @@ def _smart_loads_schema(defaults: dict[str, Any]) -> vol.Schema:
                 ),
             }
         )
-    schema.update(
+        # Keep Load 1's optional Stage 2 & Stage 3 immersion relays neatly grouped right under Load 1!
+        if idx_s == 1:
+            schema.update(
+                {
+                    vol.Optional(
+                        CONF_SMART_LOAD1_STAGE2_SWITCH,
+                        description=_opt_suggested(defaults, CONF_SMART_LOAD1_STAGE2_SWITCH),
+                    ): _entity_sel(["switch", "input_boolean"]),
+                    vol.Optional(
+                        CONF_SMART_LOAD1_STAGE2_POWER_KW,
+                        default=float(defaults.get(CONF_SMART_LOAD1_STAGE2_POWER_KW) or 2.0),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0.1, max=15.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX)
+                    ),
+                    vol.Optional(
+                        CONF_SMART_LOAD1_STAGE3_SWITCH,
+                        description=_opt_suggested(defaults, CONF_SMART_LOAD1_STAGE3_SWITCH),
+                    ): _entity_sel(["switch", "input_boolean"]),
+                    vol.Optional(
+                        CONF_SMART_LOAD1_STAGE3_POWER_KW,
+                        default=float(defaults.get(CONF_SMART_LOAD1_STAGE3_POWER_KW) or 1.0),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0.1, max=15.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX)
+                    ),
+                }
+            )
+    return vol.Schema(schema)
+
+
+def _deferrable_appliance_slot_schema(defaults: dict[str, Any], slot_num: int) -> vol.Schema:
+    """Clean per-appliance schema for Forward-Scheduled Deferrable Appliance slot 1..4."""
+    from .engines.deferrable_loads import get_deferrable_preset_options
+
+    n = int(slot_num)
+    k = lambda suffix: f"def_app{n}_{suffix}"
+    is_three = str(defaults.get(CONF_PHASE_MODE, PHASE_SINGLE)) == PHASE_THREE
+    phase_opts = _SMART_LOAD_PHASE_OPTIONS if is_three else _SMART_LOAD_PHASE_OPTIONS[:1]
+    mode_opts = [
+        {"value": DEF_MODE_NOTIFY_ONLY, "label": "Notify Only (Delay-Start Helper + Push Alerts)"},
+        {"value": DEF_MODE_SWITCH, "label": "Smart Plug / Relay Switch (Auto On & Safe End-of-Cycle Off)"},
+        {"value": DEF_MODE_BUTTON_SCRIPT, "label": "Smart Appliance Button / Script (Home Connect / ThinQ / HA)"},
+        {"value": DEF_MODE_INTERRUPTIBLE, "label": "Interruptible Switch (Splits Across Cheapest 15m Slots)"},
+    ]
+    return vol.Schema(
         {
+            vol.Optional(k("name"), description=_opt_suggested(defaults, k("name"))): selector.TextSelector(),
             vol.Optional(
-                CONF_SMART_LOAD1_STAGE2_SWITCH,
-                description=_opt_suggested(defaults, CONF_SMART_LOAD1_STAGE2_SWITCH),
-            ): _entity_sel(["switch", "input_boolean"]),
+                k("preset"),
+                default=str(defaults.get(k("preset")) or "dishwasher_eco"),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=get_deferrable_preset_options(), mode=selector.SelectSelectorMode.DROPDOWN)
+            ),
             vol.Optional(
-                CONF_SMART_LOAD1_STAGE2_POWER_KW,
-                default=float(defaults.get(CONF_SMART_LOAD1_STAGE2_POWER_KW) or 2.0),
+                k("mode"),
+                default=str(defaults.get(k("mode")) or DEF_MODE_NOTIFY_ONLY),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=mode_opts, mode=selector.SelectSelectorMode.DROPDOWN)
+            ),
+            vol.Optional(k("control_entity"), description=_opt_suggested(defaults, k("control_entity"))): _entity_sel(["switch", "input_boolean", "button", "script"]),
+            vol.Optional(k("ready_entity"), description=_opt_suggested(defaults, k("ready_entity"))): _entity_sel(["binary_sensor", "sensor"]),
+            vol.Optional(k("power_entity"), description=_opt_suggested(defaults, k("power_entity"))): _entity_sel("sensor", "power"),
+            vol.Optional(
+                k("power_kw"),
+                default=float(defaults.get(k("power_kw")) or 1.8),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(min=0.1, max=15.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX)
             ),
             vol.Optional(
-                CONF_SMART_LOAD1_STAGE3_SWITCH,
-                description=_opt_suggested(defaults, CONF_SMART_LOAD1_STAGE3_SWITCH),
-            ): _entity_sel(["switch", "input_boolean"]),
-            vol.Optional(
-                CONF_SMART_LOAD1_STAGE3_POWER_KW,
-                default=float(defaults.get(CONF_SMART_LOAD1_STAGE3_POWER_KW) or 1.0),
+                k("duration_hrs"),
+                default=float(defaults.get(k("duration_hrs")) or 2.0),
             ): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=0.1, max=15.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX)
+                selector.NumberSelectorConfig(min=0.25, max=12.0, step=0.25, unit_of_measurement="h", mode=selector.NumberSelectorMode.BOX)
             ),
+            vol.Optional(
+                k("earliest_start"),
+                default=str(defaults.get(k("earliest_start")) or "07:00"),
+            ): selector.TextSelector(),
+            vol.Optional(
+                k("latest_finish"),
+                default=str(defaults.get(k("latest_finish")) or "22:00"),
+            ): selector.TextSelector(),
+            vol.Optional(
+                k("phase"),
+                default=str(defaults.get(k("phase")) or SMART_LOAD_PHASE_ALL),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=phase_opts, mode=selector.SelectSelectorMode.DROPDOWN)
+            ),
+            vol.Optional(k("recurring"), default=bool(defaults.get(k("recurring"), False))): selector.BooleanSelector(),
+            vol.Optional(k("notify_on_queue"), default=bool(defaults.get(k("notify_on_queue"), True))): selector.BooleanSelector(),
+            vol.Optional(k("notify_on_start"), default=bool(defaults.get(k("notify_on_start"), True))): selector.BooleanSelector(),
+            vol.Optional(k("notify_on_shift"), default=bool(defaults.get(k("notify_on_shift"), True))): selector.BooleanSelector(),
         }
     )
-    return vol.Schema(schema)
 
 
 class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -5853,14 +5985,72 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_smart_loads(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Configure optional PhaseAssist Tier 1.5 Sheddable & Opportunistic Dump Loads."""
+        """Smart Loads & Forward-Scheduled Appliances sub-menu."""
+        return self.async_show_menu(
+            step_id="smart_loads",
+            menu_options=["smart_loads_reactive", "deferrable_appliances"],
+        )
+
+    async def async_step_smart_loads_reactive(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Configure optional PhaseAssist Tier 1.5 Sheddable & Opportunistic Dump Loads (1–3)."""
         current = self._current_config()
         if user_input is not None:
             self._store_step(user_input, _SMART_LOAD_OPTIONAL_KEYS)
             return await self.async_step_section_saved()
         return self.async_show_form(
-            step_id="smart_loads",
+            step_id="smart_loads_reactive",
             data_schema=_smart_loads_schema(current),
+        )
+
+    async def async_step_deferrable_appliances(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Select which Forward-Scheduled Appliance slot (1–4) to configure."""
+        current = self._current_config()
+        if user_input is not None:
+            chosen = str(user_input.get("appliance_slot") or "done")
+            if chosen == "done":
+                return await self.async_step_section_saved()
+            self._editing_def_slot = int(chosen)
+            return await self.async_step_deferrable_appliance_edit()
+        slot_opts = []
+        for n in (1, 2, 3, 4):
+            nm = str(current.get(f"def_app{n}_name") or "").strip()
+            lbl = f"Appliance {n}: {nm}" if nm else f"Appliance {n} (Not Configured — Click to Add)"
+            slot_opts.append({"value": str(n), "label": lbl})
+        slot_opts.append({"value": "done", "label": "Done — Return to Menu"})
+        return self.async_show_form(
+            step_id="deferrable_appliances",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("appliance_slot", default="1"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(options=slot_opts, mode=selector.SelectSelectorMode.LIST)
+                    )
+                }
+            ),
+        )
+
+    async def async_step_deferrable_appliance_edit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Edit one Forward-Scheduled Appliance slot (1–4) cleanly."""
+        slot_num = int(getattr(self, "_editing_def_slot", 1) or 1)
+        current = self._current_config()
+        if user_input is not None:
+            opt_keys = (
+                f"def_app{slot_num}_name",
+                f"def_app{slot_num}_control_entity",
+                f"def_app{slot_num}_ready_entity",
+                f"def_app{slot_num}_power_entity",
+            )
+            self._store_step(user_input, opt_keys)
+            return await self.async_step_deferrable_appliances()
+        return self.async_show_form(
+            step_id="deferrable_appliance_edit",
+            data_schema=_deferrable_appliance_slot_schema(current, slot_num),
+            description_placeholders={"slot_num": str(slot_num)},
         )
 
     async def async_step_health_alerts(
