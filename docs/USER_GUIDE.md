@@ -490,6 +490,19 @@ On the **Learning** tab, GridIQ also includes a passive **Hot Water Tank Standin
 
 - **4-Tab Layout (`Live | Fleet | Learning | Settings`):** Aligns with the Energy and Thermal cards—**Live** shows the 3D bay(s), bay summary cards, and 24-hour schedule; **Fleet** manages vehicle profiles, Ready-By targets, and Guest plans; **Learning** hosts the interactive 3D/2D `5×5` charging efficiency map and calibration controls; and **Settings** holds per-charger Mode & Override grids, Dual-Wallbox Priority, automation toggles, limits, commissioning, and adapter logs.
 - **Single & Twin-Bay 3D Isometric EV Scenes (`Visual | Classic` + `Auto / Boxed / On-HW`):** Supports both single-charger installs and **Dual EV Wallboxes** (with a custom outdoor twin-bay driveway scene, calibrated per-model cutouts for **Porsche Taycan**, **Tesla Model 3**, **MINI Cooper Electric**, and **Standard EV**, live LED rings, and animated port-matched charging cables). Configure vehicles under **Configure → EVs** and chargers under **Configure → Wallboxes**.
+
+### 3D EV Artwork — Exact Vehicle Name Keywords
+
+GridIQ automatically selects the matching 3D car cutout (on both **`custom:gridiq-ev-card`** and the **Simple Energy Card** EV row) from either your **Vehicle Integration Adapter** or the **Vehicle Name** you enter under **Configure → EVs**. Matching is **case-insensitive** — include any keyword below in your vehicle's name to display that model:
+
+| Car Artwork Displayed | Exact Text to Include in Vehicle Name *(case-insensitive)* | Auto-Matched Vehicle Adapter |
+| :--- | :--- | :--- |
+| **Porsche Taycan** (`ev-car-taycan.webp`) | `taycan` or `porsche` *(e.g. "Porsche Taycan", "Taycan 4S")* | `Porsche` (`porsche`) |
+| **Tesla Model 3** (`ev-car-model3.webp`) | `model 3`, `model3`, or `tesla` *(e.g. "Tesla Model 3", "Model 3 LR")* | `Tesla` (`tesla`) |
+| **MINI Cooper Electric** (`ev-car-mini.webp`) | `mini` or `cooper` *(e.g. "MINI Cooper SE", "Mini Electric")* | `MINI / BMW` (`mini_bmw`, when name does **not** contain `bmw`) |
+| **Standard EV** (`ev-car-default.webp`) | Automatic default for all other names — or include `guest` / `unknown` to force the generic silhouette | All other adapters (`audi`, `skoda`, `generic_ev`, `mini_bmw` with `bmw` in name) |
+
+> **Tip:** As new vehicle artwork models are added in upcoming releases, they will be listed in this same table so you always know the exact keyword to use. Naming a vehicle `"Guest EV"` always uses the clean neutral Standard EV silhouette.
 - **Dual EV Coordination & `Separate Supply` Support:** Supports **`AC-Out / Inverter Output`**, **`AC-In / Grid Side`**, **`Grid Direct`**, and **`Separate Supply`** (independent meter and fuse—no cross-bay throttling or behind-the-meter solar sharing). On shared-supply twin installs, **PhaseAssist** balances amps per phase across both bays and **`1P → 3P` solar cascading** starts low-sun surplus on a 1-phase charger (`~1.38 kW`) before cascading overflow to 3-phase according to **`Dual EV Priority Mode`** (`Deadline First`, `Wallbox 01 First`, `Wallbox 02 First`, or `Balanced Split`).
 
 - **Modes:** **Auto** (follows supplier smart slots, Free Energy / Power Up sessions, or off-peak windows), **Solar Excess** (modulates current from solar surplus once house battery exceeds your buffer SoC), **Boost Now**, and **Hold / Stop**.

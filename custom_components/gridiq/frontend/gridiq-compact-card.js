@@ -51,7 +51,29 @@ export function registerCompactCard(shared) {
     boatHp: `${_assetsBase}boat-hp.webp${_assetsQs}`,
     campervanBase: `${_assetsBase}campervan-base.webp${_assetsQs}`,
     campervanHp: `${_assetsBase}campervan-hp.webp${_assetsQs}`,
+    evCarDefault: `${_assetsBase}ev-car-default.webp${_assetsQs}`,
+    evCarTaycan: `${_assetsBase}ev-car-taycan.webp${_assetsQs}`,
+    evCarModel3: `${_assetsBase}ev-car-model3.webp${_assetsQs}`,
+    evCarMini: `${_assetsBase}ev-car-mini.webp${_assetsQs}`,
   };
+
+  function _resolveCompactEvCarAsset(vehName) {
+    const probe = String(vehName || '').trim().toLowerCase();
+    if (!probe || probe.includes('guest') || probe.includes('unknown')) return COMPACT_ASSET_URLS.evCarDefault;
+    if (probe.includes('taycan') || probe.includes('porsche')) return COMPACT_ASSET_URLS.evCarTaycan;
+    if (probe.includes('model 3') || probe.includes('model3') || probe.includes('tesla')) return COMPACT_ASSET_URLS.evCarModel3;
+    if ((probe.includes('mini') || probe.includes('cooper')) && !probe.includes('bmw')) return COMPACT_ASSET_URLS.evCarMini;
+    return COMPACT_ASSET_URLS.evCarDefault;
+  }
+
+  function _socRingColor(soc) {
+    if (soc === null || !Number.isFinite(Number(soc))) return '#64748b';
+    const v = Number(soc);
+    if (v >= 60) return '#22c55e';
+    if (v >= 40) return '#84cc16';
+    if (v >= 20) return '#f59e0b';
+    return '#ef4444';
+  }
 
   class GridIQCompactCardEditor extends HTMLElement {
     constructor() {
@@ -276,7 +298,7 @@ export function registerCompactCard(shared) {
           'dispatcher_enable', 'shadow_mode', 'ess_mode', 'control_scope',
           'dispatcher_sensor', 'simulator_sensor', 'battery_capacity', 'learned_battery_capacity',
           'apply_learned_battery', 'max_charge_rate', 'max_export_rate', 'max_grid_charge_soc',
-          'ev_status_sensor', 'ev_power', 'ev_detected_vehicle', 'ev_session_cost',
+          'ev_status_sensor', 'ev_power', 'ev_detected_vehicle', 'ev_session_cost', 'ev2_mode',
         ],
         fastKeys: [
           'battery_soc', 'battery_power', 'battery_charge_power', 'battery_discharge_power',
@@ -646,21 +668,22 @@ export function registerCompactCard(shared) {
           background: var(--giq-surf-1);
           border: 1px solid var(--giq-bdr-1);
           border-radius: 16px;
-          padding: 16px 14px 14px;
-          display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px;
+          padding: 15px 14px 13px;
+          display: flex; flex-direction: column; gap: 11px;
         }
-        .gc-gear-corner { position: absolute; top: 11px; right: 11px; }
-        .gc-batt-center { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 100%; }
+        .gc-batt-top { display: flex; align-items: center; gap: 15px; min-width: 0; width: 100%; }
+        .gc-batt-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; text-align: left; }
+        .gc-batt-name-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         .gc-ring-wrap {
-          position: relative; width: 84px; height: 84px; flex-shrink: 0;
+          position: relative; width: 82px; height: 82px; flex-shrink: 0;
           display: flex; align-items: center; justify-content: center;
         }
-        .gc-ring-wrap svg { width: 84px; height: 84px; display: block; transform: rotate(-90deg); }
+        .gc-ring-wrap svg { width: 82px; height: 82px; display: block; transform: rotate(-90deg); }
         .gc-ring-txt {
           position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-          font-size: 18px; font-weight: 800; color: var(--giq-ink); line-height: 1; font-variant-numeric: tabular-nums;
+          font-size: 17px; font-weight: 800; color: var(--giq-ink); line-height: 1; font-variant-numeric: tabular-nums;
         }
-        .gc-batt-name { font-size: 14px; font-weight: 750; color: var(--giq-ink); display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+        .gc-batt-name { font-size: 14px; font-weight: 750; color: var(--giq-ink); display: inline-flex; align-items: center; gap: 6px; }
         .gc-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
         .gc-gear {
           width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--giq-bdr-1);
@@ -669,9 +692,18 @@ export function registerCompactCard(shared) {
         }
         .gc-gear:hover { background: var(--giq-surf-3); color: var(--giq-ink); }
         .gc-gear svg { width: 15px; height: 15px; }
-        .gc-batt-state { font-size: 17px; font-weight: 800; color: var(--giq-ink); line-height: 1.15; }
+        .gc-batt-state { font-size: 18px; font-weight: 800; color: var(--giq-ink); line-height: 1.15; }
         .gc-batt-meta { font-size: 11.5px; color: var(--giq-text-mid); line-height: 1.3; }
-        .gc-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; margin-top: 2px; }
+        .gc-chips { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 5px; margin-top: 3px; }
+        .gc-ev-row { display: flex; align-items: center; gap: 11px; min-width: 0; }
+        .gc-ev-thumb {
+          width: 52px; height: 34px; border-radius: 9px; flex-shrink: 0;
+          background: var(--giq-surf-2); border: 1px solid var(--giq-bdr-1);
+          display: inline-flex; align-items: center; justify-content: center; overflow: hidden;
+        }
+        .gc-ev-thumb img { width: 100%; height: 100%; object-fit: contain; padding: 2px; display: block; }
+        .gc-ev-thumb svg { width: 20px; height: 20px; color: var(--giq-text-mid); }
+        .gc-ev-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
         .gc-chip {
           font-size: 10.5px; font-weight: 650; padding: 3px 8px; border-radius: 999px;
           background: var(--giq-surf-2); border: 1px solid var(--giq-bdr-1); color: var(--giq-text-hi);
@@ -1168,10 +1200,37 @@ export function registerCompactCard(shared) {
       const evStatusShort = evCharging ? 'Charging' : (evPlugged ? 'Plugged In' : 'Unplugged');
       const evSessionKwh = Number(evAttrs.session_kwh || 0);
       const evSubText = evCharging
-        ? [evVehName, evSocPct !== null ? `${evSocPct}%` : '', evSessionKwh > 0.05 ? `${evSessionKwh.toFixed(1)} kWh` : 'Charging active'].filter(Boolean).join(' · ')
+        ? [evSocPct !== null ? `${evSocPct}%` : '', evSessionKwh > 0.05 ? `${evSessionKwh.toFixed(1)} kWh` : 'Charging active'].filter(Boolean).join(' · ')
         : (evPlugged
-          ? [evVehName, evSocPct !== null ? `${evSocPct}%` : '', evSessionKwh > 0.05 ? `Session ${evSessionKwh.toFixed(1)} kWh` : 'Ready for next cheap window'].filter(Boolean).join(' · ')
+          ? [evSocPct !== null ? `${evSocPct}%` : '', evSessionKwh > 0.05 ? `Session ${evSessionKwh.toFixed(1)} kWh` : 'Ready for next cheap window'].filter(Boolean).join(' · ')
           : 'No vehicle plugged in');
+
+      // Automatic Dual EV Wallbox (Bay 2) support
+      const evMeta = (this._wsMeta && this._wsMeta.ev_meta) || {};
+      const hasDualEv = Boolean(hasEv && (evAttrs.dual_ev_enabled || evMeta.dual_ev_enabled));
+      const bay2Raw = (evAttrs.bay2 && typeof evAttrs.bay2 === 'object') ? evAttrs.bay2 : {};
+      const ev2Name = String(bay2Raw.name || evMeta.charger2_name || 'Wallbox 02');
+      const ev2Kw = hasDualEv ? Math.max(0, Number(bay2Raw.power_kw || 0)) : 0;
+      const ev2Charging = hasDualEv && (Boolean(bay2Raw.charging) || ev2Kw >= 0.1);
+      const ev2Plugged = hasDualEv && (ev2Charging || Boolean(bay2Raw.connected));
+      const ev2VehRaw = String(bay2Raw.vehicle_name || '').trim();
+      const ev2VehName = (ev2Plugged && ev2VehRaw && !/^(disconnected|unplugged|none|unknown|empty)$/i.test(ev2VehRaw)) ? ev2VehRaw : '';
+      const ev2SocPct = (ev2Plugged && bay2Raw.vehicle_soc_pct != null && Number.isFinite(Number(bay2Raw.vehicle_soc_pct)))
+        ? Math.round(Number(bay2Raw.vehicle_soc_pct))
+        : null;
+      const ev2StatusShort = ev2Charging ? 'Charging' : (ev2Plugged ? 'Plugged In' : 'Unplugged');
+      const ev2SessionKwh = Number(bay2Raw.session_kwh || 0);
+      const ev2SubText = ev2Charging
+        ? [ev2SocPct !== null ? `${ev2SocPct}%` : '', ev2SessionKwh > 0.05 ? `${ev2SessionKwh.toFixed(1)} kWh` : 'Charging active'].filter(Boolean).join(' · ')
+        : (ev2Plugged
+          ? [ev2SocPct !== null ? `${ev2SocPct}%` : '', ev2SessionKwh > 0.05 ? `Session ${ev2SessionKwh.toFixed(1)} kWh` : 'Ready for next cheap window'].filter(Boolean).join(' · ')
+          : 'No vehicle plugged in');
+      const totalEvKwFlow = hasDualEv
+        ? Math.max(0, evAttrs.total_ev_power_kw != null ? Number(evAttrs.total_ev_power_kw) : (evKw + ev2Kw))
+        : evKw;
+      const flowEvCharging = evCharging || ev2Charging;
+      const flowEvPlugged = evPlugged || ev2Plugged;
+      const flowEvStatusShort = flowEvCharging ? 'Charging' : (flowEvPlugged ? 'Plugged In' : 'Unplugged');
 
       const showFlowTab = this._config.show_flow_tab !== false;
       const showTariffTab = this._config.show_tariff_tab !== false;
@@ -1181,10 +1240,10 @@ export function registerCompactCard(shared) {
       if (!availTabs.includes(this._activeTab)) this._activeTab = 'overview';
 
       const ringPct = soc !== null ? soc : 0;
-      const radius = 34;
+      const radius = 33;
       const circ = 2 * Math.PI * radius;
       const offset = circ * (1 - ringPct / 100);
-      const ringColor = soc === null ? '#64748b' : (soc <= Math.max(15, minFloorPct) ? '#f59e0b' : '#22c55e');
+      const ringColor = _socRingColor(soc);
 
       const confirmLabels = {
         backup: isBackup ? 'Cancel Backup mode and return to normal plan?' : 'Enable Backup mode (charge to 100%, hold 80% reserve)?',
@@ -1197,7 +1256,7 @@ export function registerCompactCard(shared) {
         ? "Device's own control"
         : (isPaused ? 'Paused' : (shState.active ? 'Read-only learning' : (isBackup ? 'Backup mode' : (isAway ? 'Away mode' : 'GridIQ Auto'))));
 
-      const limitsTxt = `Limits ${Math.round(minFloorPct)}–${Math.round(maxGridSoc)}%`;
+      const limitsTxt = `Battery limits ${Math.round(minFloorPct)}–${Math.round(maxGridSoc)}%`;
       const maxTxt = (maxChgKw > 0 || maxExpKw > 0)
         ? ` · max ${maxChgKw > 0 ? `${maxChgKw.toFixed(1)} kW in` : '—'}${!hideExport && maxExpKw > 0 ? ` / ${maxExpKw.toFixed(1)} kW out` : ''}`
         : '';
@@ -1215,7 +1274,31 @@ export function registerCompactCard(shared) {
 
       const ctx = {
         soc, battKw, gridKw, pvKw, homeKw, hpKw, capKwh, storedKwh, impP, expP,
-        netToday, saved30, battStateTxt, isIslanded, hideExport, evKw, evPlugged, evCharging, evStatusShort,
+        netToday, saved30, battStateTxt, isIslanded, hideExport,
+        evKw: totalEvKwFlow, evPlugged: flowEvPlugged, evCharging: flowEvCharging, evStatusShort: flowEvStatusShort,
+      };
+
+      const wallboxFallbackSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H7a2 2 0 00-2 2v14h11V6a2 2 0 00-2-2zm-2 9h-2v3l-2.5-4h2V9l2.5 4zm7-5.5a1.5 1.5 0 00-1.5 1.5v5a1 1 0 01-2 0V11h-1v3a2 2 0 004 0V9.5h.5a1 1 0 001-1V7a1 1 0 00-1-1h-1v1.5z" fill="currentColor"/></svg>';
+      const renderEvBayCard = (bayName, vehName, plugged, charging, kw, statusTxt, subTxt, testAttr) => {
+        const carImg = plugged ? `<img src="${_resolveCompactEvCarAsset(vehName)}" alt="${this._escHtml(vehName || 'Connected EV')}" />` : wallboxFallbackSvg;
+        const titleTxt = vehName ? `${bayName} · ${vehName}` : bayName;
+        return `
+          <div class="gc-ev-card" ${testAttr}>
+            <div class="gc-ev-row">
+              <div class="gc-ev-thumb">${carImg}</div>
+              <div class="gc-ev-body">
+                <div class="gc-ev-top">
+                  <span class="gc-batt-name">${this._escHtml(titleTxt)}</span>
+                  <span class="gc-chip ${charging || plugged ? 'ok' : ''}">${this._escHtml(statusTxt)}</span>
+                </div>
+                <div class="gc-ev-top">
+                  <span class="gc-ev-val">${this._escHtml(_fmtWattsOrKw(kw))}</span>
+                  <span class="gc-batt-meta">${this._escHtml(subTxt)}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
       };
 
       const overviewHtml = `
@@ -1293,29 +1376,33 @@ export function registerCompactCard(shared) {
           </div>
         </div>
 
-        <div class="gc-sec-hdr">${hasEv ? 'Battery &amp; EV Charger' : 'Battery'}</div>
+        <div class="gc-sec-hdr">${hasEv ? (hasDualEv ? 'Battery &amp; EV Chargers' : 'Battery &amp; EV Charger') : 'Battery'}</div>
         <div class="gc-batt-card">
-          <button type="button" class="gc-gear gc-gear-corner" data-gc-gear="1" title="Open GridIQ settings" aria-label="Open GridIQ settings">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.9 7.9 0 000-2l2.1-1.6-2-3.5-2.5 1a8 8 0 00-1.7-1L15 3.2h-4l-.4 2.7a8 8 0 00-1.7 1l-2.5-1-2 3.5L6.5 11a7.9 7.9 0 000 2l-2.1 1.6 2 3.5 2.5-1a8 8 0 001.7 1l.4 2.7h4l.4-2.7a8 8 0 001.7-1l2.5 1 2-3.5L19.4 13zM12 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z" fill="currentColor"/></svg>
-          </button>
-          <div class="gc-batt-center">
+          <div class="gc-batt-top">
             <div class="gc-ring-wrap">
-              <svg viewBox="0 0 84 84" aria-hidden="true">
-                <circle cx="42" cy="42" r="${radius}" fill="none" stroke="var(--giq-surf-2)" stroke-width="7"></circle>
-                <circle cx="42" cy="42" r="${radius}" fill="none" stroke="${ringColor}" stroke-width="7" stroke-linecap="round"
+              <svg viewBox="0 0 82 82" aria-hidden="true">
+                <circle cx="41" cy="41" r="${radius}" fill="none" stroke="var(--giq-surf-2)" stroke-width="7"></circle>
+                <circle cx="41" cy="41" r="${radius}" fill="none" stroke="${ringColor}" stroke-width="7" stroke-linecap="round"
                   stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"></circle>
               </svg>
               <div class="gc-ring-txt">${soc !== null ? `${Math.round(soc)}%` : '—'}</div>
             </div>
-            <div class="gc-batt-name"><span class="gc-dot" style="background:${ringColor}"></span>${this._escHtml(this._config.title || 'Home Battery')}</div>
-            <div class="gc-batt-state ${battValCls}">${this._escHtml(battStateTxt)}${Math.abs(battKw) >= 0.01 ? ` · ${this._escHtml(_fmtWattsOrKw(battKw))}` : ''}</div>
-            <div class="gc-batt-meta">${storedKwh !== null ? `${storedKwh.toFixed(1)} kWh of ${capKwh.toFixed(1)} kWh` : 'Usable capacity not configured'}${this._escHtml(maxTxt)}</div>
-            <div class="gc-chips">
-              <span class="gc-chip">${this._escHtml(ctrlChip)}</span>
-              ${!monitorOnly ? `<span class="gc-chip"><span class="gc-dot" style="background:${isPaused ? '#f59e0b' : '#38bdf8'}"></span>Mode: ${this._escHtml(essMode)}</span>` : ''}
-              <span class="gc-chip">${this._escHtml(limitsTxt)}</span>
-              ${Number.isFinite(packTemp) ? `<span class="gc-chip">${packTemp.toFixed(0)}°C</span>` : ''}
-              ${monitorOnly ? `<span class="gc-chip warn">Monitor only</span>` : (shState.active ? `<span class="gc-chip warn">Shadow Mode</span>` : '')}
+            <div class="gc-batt-info">
+              <div class="gc-batt-name-row">
+                <span class="gc-batt-name"><span class="gc-dot" style="background:${ringColor}"></span>${this._escHtml(this._config.title || 'Home Battery')}</span>
+                <button type="button" class="gc-gear" data-gc-gear="1" title="Open GridIQ settings" aria-label="Open GridIQ settings">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.9 7.9 0 000-2l2.1-1.6-2-3.5-2.5 1a8 8 0 00-1.7-1L15 3.2h-4l-.4 2.7a8 8 0 00-1.7 1l-2.5-1-2 3.5L6.5 11a7.9 7.9 0 000 2l-2.1 1.6 2 3.5 2.5-1a8 8 0 001.7 1l.4 2.7h4l.4-2.7a8 8 0 001.7-1l2.5 1 2-3.5L19.4 13zM12 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z" fill="currentColor"/></svg>
+                </button>
+              </div>
+              <div class="gc-batt-state">${this._escHtml(battStateTxt)}${Math.abs(battKw) >= 0.01 ? ` · ${this._escHtml(_fmtWattsOrKw(battKw))}` : ''}</div>
+              <div class="gc-batt-meta">${storedKwh !== null ? `${storedKwh.toFixed(1)} kWh of ${capKwh.toFixed(1)} kWh` : 'Usable capacity not configured'}${this._escHtml(maxTxt)}</div>
+              <div class="gc-chips">
+                <span class="gc-chip">${this._escHtml(ctrlChip)}</span>
+                ${!monitorOnly ? `<span class="gc-chip"><span class="gc-dot" style="background:${isPaused ? '#f59e0b' : '#38bdf8'}"></span>Mode: ${this._escHtml(essMode)}</span>` : ''}
+                <span class="gc-chip">${this._escHtml(limitsTxt)}</span>
+                ${Number.isFinite(packTemp) ? `<span class="gc-chip">${packTemp.toFixed(0)}°C</span>` : ''}
+                ${monitorOnly ? `<span class="gc-chip warn">Monitor only</span>` : (shState.active ? `<span class="gc-chip warn">Shadow Mode</span>` : '')}
+              </div>
             </div>
           </div>
           <div class="gc-bar-track"><div class="gc-bar-fill" style="width:${ringPct.toFixed(1)}%;background:${ringColor}"></div></div>
@@ -1323,18 +1410,8 @@ export function registerCompactCard(shared) {
 
         ${secBattHtml}
 
-        ${hasEv ? `
-          <div class="gc-ev-card">
-            <div class="gc-ev-top">
-              <span class="gc-batt-name">🚗 ${this._escHtml(evName)}</span>
-              <span class="gc-chip ${evCharging || evPlugged ? 'ok' : ''}">${this._escHtml(evStatusShort)}</span>
-            </div>
-            <div class="gc-ev-top">
-              <span class="gc-ev-val">${this._escHtml(_fmtWattsOrKw(evKw))}</span>
-              <span class="gc-batt-meta">${this._escHtml(evSubText)}</span>
-            </div>
-          </div>
-        ` : ''}
+        ${hasEv ? renderEvBayCard(evName, evVehName, evPlugged, evCharging, evKw, evStatusShort, evSubText, 'data-gc-ev-bay="1"') : ''}
+        ${hasDualEv ? renderEvBayCard(ev2Name, ev2VehName, ev2Plugged, ev2Charging, ev2Kw, ev2StatusShort, ev2SubText, 'data-gc-ev-bay="2"') : ''}
 
         <div class="gc-health-strip" data-gc-health-strip>
           <div class="gc-health-left">

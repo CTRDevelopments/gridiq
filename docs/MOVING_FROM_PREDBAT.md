@@ -1,6 +1,6 @@
 # Moving from Predbat to GridIQ
 
-> **Last updated for:** GridIQ `v0.9.0-beta.4`  
+> **Last updated for:** GridIQ `v0.9.0-beta.5`  
 > **Living guide:** This document is maintained alongside every GridIQ release so Predbat users always have an accurate, honest, and up-to-date comparison and migration walkthrough.
 
 Predbat is a pioneering, widely used home battery optimizer for Home Assistant, and it continues to evolve quickly (with its standalone Home Assistant Add-on, redesigned web UI, LoadML forecasting, and direct cloud inverter APIs). If you are curious about trying **GridIQ**—whether to move to a zero-YAML native Home Assistant integration, let the optimizer learn your home's physics automatically, or coordinate your battery together with a **heat pump, EV wallbox, main-fuse PhaseAssist, smart loads, and grid outage protection**—you can test GridIQ **side-by-side in read-only Shadow Mode** without stopping Predbat or changing a single inverter setting.
@@ -90,14 +90,36 @@ If you built custom Home Assistant automations or dashboard panels around Predba
 
 ---
 
-## 5. Honest Differences & Current Roadmap
+## 5. Full Honest Capability Comparison (GridIQ vs. Predbat vs. EMHASS vs. evcc)
 
-We want you to know exactly where Predbat and GridIQ make different engineering trade-offs—and where Predbat still has capabilities GridIQ does not yet match:
+Every home energy tool makes real engineering trade-offs. Here is an honest side-by-side matrix of what **GridIQ** does today — including areas where **Predbat**, **EMHASS**, or **evcc** currently have capabilities GridIQ has not yet built:
 
-* **Time-Step Resolution:** Predbat simulates at 5-minute steps with a C++ heuristic search kernel; GridIQ solves an exact backwards-induction Dynamic Programming (DP) policy at **30-minute** (UK) or **15-minute** (EU) tariff settlement resolution, paired with a real-time dispatcher and sub-second listeners for grid outages, phase overloads, and rate arrivals.
-* **Direct Cloud Inverter APIs:** Predbat supports direct cloud API connections for several brands (such as GivEnergy Cloud, SolaX Cloud, Solis Cloud, Deye/Sunsynk Cloud, and AlphaESS) without a local HA inverter integration. GridIQ is **local-first** and controls inverters through their local Home Assistant integrations (Modbus/GX/LAN/MQTT), covering **16 inverter backends** (Victron GX / Modbus, Sigenergy SigenStor, SolaX, Solis, Growatt, Sofar, GoodWe, GivEnergy, FoxESS, Sunsynk, Deye, Luxpower/EG4, SolarEdge, Anker SOLIX, and Generic HA). Check the [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md) for per-brand setup details.
-* **Dual Simultaneous EV Wallboxes (Built-In as of `v0.8.0-beta.89`):** Like Predbat, GridIQ now supports **two simultaneous EV wallboxes** (including multi-device Victron EVCS auto-discovery, split `Separate Supply (Independent Meter & Fuse) / Grid Direct / AC-In / AC-Out` wiring, per-phase PhaseAssist load-splitting, `1P → 3P` solar cascading, and a 3D Twin-Bay visual scene) alongside unlimited vehicle profiles.
-* **Time-Window Appliance Scheduling:** Predbat supports scheduling arbitrary fixed-duration flexible loads (like a dishwasher or tumble dryer) into cheapest windows; GridIQ's **Smart Loads** currently focuses on real-time phase-overload shedding and surplus/negative-price dumping (such as immersion heaters or workshop heaters).
+| Capability | GridIQ (`v0.9.0`) | Predbat (`v10`) | EMHASS (`v0.21`) | evcc (`0.30x+`) |
+| :--- | :--- | :--- | :--- | :--- |
+| **100% Zero-YAML Native HA Integration & UI** | ✅ Full UI Config/Options Flow + auto-built cards | ❌ Uses `apps.yaml` + separate AppDaemon/add-on | ❌ Separate add-on + user-built HA automations | ❌ Separate standalone daemon |
+| **Full Optimizer Free (No Sponsor Paywall)** | ✅ 100% free & open-source | ✅ Free core *(optional paid Cloud)* | ✅ 100% free & open-source | ❌ Sponsor token required for optimizer & some gear |
+| **Live Per-Phase Main Fuse Protection (`PhaseAssist`)** | ✅ Live 1P/3P battery + load + EV throttling (1–5 s) | ❌ Plan-only whole-site cap *(no live per-phase)* | ❌ Plan-only power bounds | ⚠️ Circuit current cap *(EV focused)* |
+| **Mixed-Brand `1 + 1` Dual Battery (Zero Circulation)** | ✅ Native UI, shared bus sign-lock & idle sleep | ⚠️ Manual multi-inverter YAML | ❌ Single composite battery only | ❌ Known multi-battery conflict edge cases |
+| **Whole-Home & Plug-In Local Battery Coverage** | ✅ 25 local adapters *(incl. Victron, Sigenergy, Huawei, Fronius, Enphase, Powerwall, Anker, Marstek, Zendure, Hoymiles, Sessy, EcoFlow)* | ✅ Very broad *(incl. direct cloud APIs)* | ⚠️ User maps HA automations manually | ✅ Very broad Modbus/LAN template catalog |
+| **Direct Cloud-Only Inverter APIs (No Local HA Integration)** | ❌ Local-first via HA integrations only | ✅ Direct cloud *(GivEnergy/SolaX/Sigenergy/AlphaESS)* | ❌ Via HA entities only | ⚠️ Local-first with some cloud templates |
+| **48h Exact DP Battery & Tariff Optimization** | ✅ Backwards-induction DP (30m UK / 15m EU) | ✅ 5-min heuristic search kernel | ✅ LP / MILP (CVXPY / HiGHS) | ⚠️ Experimental cloud / self-hosted optimizer |
+| **Shadow Mode (Read-Only Paper Trading) & Verified Ledger** | ✅ Zero-write learning + daily hindsight scorecard | ✅ Read-only mode + plan history | ⚠️ Manual dry-run only | ❌ No paper-trading ledger |
+| **Off-Grid Solar + Generator Scheduling** | ✅ Built-in + Home / Boat / Campervan 3D scenes | ❌ Grid-tied focus | ❌ Grid-tied focus | ❌ Grid-tied focus |
+| **Dual Simultaneous EV Wallboxes & Fleet Profiles** | ✅ 2 wallboxes, `Separate Supply`, `1P → 3P` cascade, unlimited EVs | ✅ Multi-car / multi-charger planning | ⚠️ Modeled as deferrable loads | ✅ Native multi-loadpoint leader |
+| **EV Charger & Vehicle Brand Breadth** | ⚠️ 9 charger adapters, 6 vehicle brands *(expanding)* | ⚠️ Medium *(Octopus/Ohme/Zappi/Wallbox/etc.)* | ⚠️ Via user HA automations | ✅ Huge native catalog *(100+ chargers & EVs)* |
+| **Coupled 48h Thermal Heat Pump Physics & Learning** | ✅ 20 EN 14511 profiles, learned Tau/HTC + coupled DP | ⚠️ Load forecast + PredHeat | ⚠️ Basic thermal battery model | ⚠️ SG Ready / EEBus / staged heating rods |
+| **Direct Local Heat Pump Write Control (Non-Vaillant)** | ⚠️ Deep local writes for **Vaillant eBUSd** + Generic HA *(Samsung/Panasonic/SG Ready planned)* | ⚠️ Via HA entities / PredHeat | ⚠️ Via user HA automations | ✅ SG Ready + EEBus + staged relays |
+| **Forward-Scheduled Flexible Appliances (Dishwasher / Dryer)** | ❌ *Planned* *(Smart Loads is currently reactive shed & dump only)* | ✅ Flexible load time-window scheduling | ✅ Full deferrable load MILP scheduling | ⚠️ Smart switch sockets |
+| **Built-In Natural-Language Plan Explainer (HA Assist)** | ✅ Zero-LLM chips + local/cloud HA Conversation Agent | ✅ Native Chat page + MCP server | ❌ Not built-in | ❌ Not built-in |
+| **PV Clipping Loss Plot & Battery CO₂ / Autarky Provenance** | ❌ *Planned* *(solar damping + clipping dump exist; chart/CO₂ provenance pending)* | ✅ Plots PV forecast after clipping | ⚠️ Self-discharge & CO₂ cost optional | ✅ True solar share / Autarky + CO₂ intensity |
+| **Hardware-Level Expiring Hold Timers (HA-Crash Failsafe)** | ⚠️ Safe Stop/Unload restore + 3-way readback *(expiring timers on supported inverters planned)* | ✅ 15-min auto-expiring holds on Sigenergy Cloud | ❌ Not applicable | ⚠️ Device-dependent |
+
+### Key Trade-Offs at a Glance
+
+* **Time-Step Resolution:** Predbat simulates at 5-minute steps with a C++ heuristic search kernel; GridIQ solves an exact backwards-induction Dynamic Programming (DP) policy at **30-minute** (UK) or **15-minute** (EU) tariff settlement resolution (lightweight enough to run smoothly on a Raspberry Pi), paired with a real-time dispatcher and sub-second listeners for grid outages, phase overloads, and rate arrivals.
+* **Local-First Hardware Coverage:** GridIQ covers **25 inverter & battery adapters** through local Home Assistant integrations (Modbus/GX/LAN/MQTT) — including Victron GX/Modbus, Sigenergy, Huawei SUN2000/LUNA2000, Fronius GEN24, Enphase IQ Battery, Tesla Powerwall, SolaX, Solis, Growatt, Sofar, GoodWe, GivEnergy, FoxESS, Sunsynk, Deye, LuxPower/EG4, SolarEdge, Anker SOLIX, Marstek Venus, Zendure SolarFlow, Hoymiles MS-A2, Sessy, EcoFlow, and Generic HA. Check the [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md) for per-brand setup details.
+* **Dual Simultaneous EV Wallboxes (Built-In as of `v0.8.0-beta.89`):** Like Predbat, GridIQ supports **two simultaneous EV wallboxes** (including multi-device Victron EVCS auto-discovery, split `Separate Supply (Independent Meter & Fuse) / Grid Direct / AC-In / AC-Out` wiring, per-phase PhaseAssist load-splitting, `1P → 3P` solar cascading, and a 3D Twin-Bay visual scene) alongside unlimited vehicle profiles.
+* **Roadmap Priorities:** Forward-scheduled deferrable appliances (dishwasher/washer/dryer time windows inside the 48h plan), expanded EV charger/vehicle adapters (Easee, Zaptec, Wallbox, go-e, VW/Kia/Hyundai/MG/Volvo), non-Vaillant local heat pump writers (Samsung EHS, Panasonic HeishaMon, SG Ready), and PV clipping / solar-provenance charts.
 
 ---
 
