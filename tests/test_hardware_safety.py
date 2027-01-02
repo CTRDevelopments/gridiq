@@ -11112,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.9.0-beta.5"
+    assert manifest["version"] == VERSION == "0.9.0-beta.6"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11280,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.5"
+    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.6"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11311,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.9.0-beta.5"
+    assert report.bundle_version == "0.9.0-beta.6"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11321,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.5"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.6"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.9.0-beta.5"
+    assert wrapped_report.bundle_version == "0.9.0-beta.6"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.9.0-beta.5"
+    assert sample_report.bundle_version == "0.9.0-beta.6"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-516%20passing" in rm_txt
+    assert "pytest-525%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-516%20passing" in rm_txt
+    assert "pytest-525%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-516%20passing" in rm_txt
+    assert "pytest-525%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-516%20passing" in rm_txt
+    assert "pytest-525%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-516%20passing" in rm_txt
+    assert "pytest-525%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22127,7 +22127,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.9.0-beta.5" in mv_txt
+    assert "v0.9.0-beta.6" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22279,7 +22279,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.9.0-beta.5" in mv
+    assert "v0.9.0-beta.6" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -27514,3 +27514,340 @@ def test_v090_beta5_readme_badge_parity() -> None:
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm
     assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# V0.9.0-BETA.6: ISSUE #17 OFF-GRID SAFETY & ACCURACY FIXES + EXISTING DEPLOYMENT
+#                COMPATIBILITY + REPLAY BUNDLE OFF-GRID & DUAL-BATTERY AUDITS
+# =============================================================================
+
+
+async def _noop_async(*_args: Any, **_kwargs: Any) -> None:
+    return None
+
+
+@pytest.mark.asyncio
+async def test_v090_beta6_issue17_cleared_victron_controls_and_gen_switch_stay_cleared_in_setup_and_options(
+    fake_hass: Any,
+) -> None:
+    """Issue #17 #1: Clearing auto-detected Victron GX control entities, grid_outage_sensor, and generator start switch during initial setup or options keeps them permanently None."""
+    from custom_components.gridiq.config_flow import GridIQConfigFlow, GridIQOptionsFlowHandler
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_EXPORT_LIMIT_ENTITY,
+        CONF_GEN_CONTROL_METHOD,
+        CONF_GEN_START_SWITCH,
+        CONF_GRID_OUTAGE_SENSOR,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_GX_VEBUS_MODE_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_INVERTER_OFFGRID_LIMIT_KW,
+        CONF_MARKET_REGION,
+        CONF_PHASE_MODE,
+        CONF_PV_POWER,
+        CONF_START_IN_SHADOW_MODE,
+        GEN_CTRL_ADVISORY,
+        INVERTER_BACKEND_VICTRON_GX,
+        MARKET_REGION_OFFGRID,
+        PHASE_SINGLE,
+    )
+
+    flow = GridIQConfigFlow()
+    flow.hass = fake_hass
+    flow.async_show_form = lambda **kw: {"type": "form", **kw}
+    flow.async_create_entry = lambda **kw: {"type": "create_entry", **kw}
+    flow._data = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_PHASE_MODE: PHASE_SINGLE,
+        CONF_BATTERY_SOC: "sensor.gx_soc",
+        CONF_BATTERY_POWER: "sensor.gx_batt_p",
+        CONF_PV_POWER: "sensor.gx_pv_p",
+        CONF_HOME_POWER: "sensor.gx_home_p",
+        CONF_GRID_OUTAGE_SENSOR: "binary_sensor.gx_grid_lost",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+        CONF_EXPORT_LIMIT_ENTITY: "number.gx_max_feed_in",
+    }
+
+    await flow.async_step_inverter(
+        {
+            CONF_BATTERY_SOC: "sensor.gx_soc",
+            CONF_BATTERY_POWER: "sensor.gx_batt_p",
+            CONF_PV_POWER: "sensor.gx_pv_p",
+            CONF_HOME_POWER: "sensor.gx_home_p",
+            CONF_INVERTER_OFFGRID_LIMIT_KW: 6.0,
+        }
+    )
+    for cleared_k in (
+        CONF_GRID_OUTAGE_SENSOR,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_GX_VEBUS_MODE_ENTITY,
+        CONF_EXPORT_LIMIT_ENTITY,
+    ):
+        assert flow._data.get(cleared_k) is None, f"{cleared_k} resurrected after user cleared it!"
+
+    flow._data[CONF_MARKET_REGION] = MARKET_REGION_OFFGRID
+    flow._data[CONF_GEN_START_SWITCH] = "switch.gx_gen_manual_start"
+    await flow.async_step_tariffs(
+        {
+            CONF_MARKET_REGION: MARKET_REGION_OFFGRID,
+            CONF_GEN_CONTROL_METHOD: GEN_CTRL_ADVISORY,
+        }
+    )
+    assert flow._data.get(CONF_GEN_START_SWITCH) is None
+
+    created = flow._create_gridiq_entry()
+    assert created["data"][CONF_START_IN_SHADOW_MODE] is True
+
+    fake_hass.states.set("binary_sensor.gx_grid_lost", "off")
+    entry = types.SimpleNamespace(entry_id="og_opt_1", data=dict(flow._data), options={})
+    opt_flow = GridIQOptionsFlowHandler()
+    opt_flow.config_entry = entry
+    opt_flow.hass = fake_hass
+    opt_flow.async_show_form = lambda **kw: {"type": "form", **kw}
+    res = await opt_flow.async_step_inverter(None)
+    assert res["type"] == "form" and res["step_id"] == "inverter"
+    outage_keys = [k for k in res["data_schema"].schema if getattr(k, "schema", k) == CONF_GRID_OUTAGE_SENSOR]
+    assert outage_keys
+    assert not (getattr(outage_keys[0], "description", None) or {}).get("suggested_value")
+
+
+@pytest.mark.asyncio
+async def test_v090_beta6_issue17_shadow_mode_switch_truthfully_on_for_new_installs(
+    fake_hass: Any,
+) -> None:
+    """Issue #17 #2: New wizard installs start with Shadow Mode ON and switch.gridiq_shadow_mode truthfully mirrors auto-enforced Shadow Mode (< 7 days) until explicitly toggled OFF."""
+    from custom_components.gridiq.const import CONF_START_IN_SHADOW_MODE
+    from custom_components.gridiq.switch import GridIQSwitch, SWITCHES
+
+    sw_desc = next(d for d in SWITCHES if d.key == "shadow_mode")
+
+    coord_new = _make_coordinator(fake_hass, {CONF_START_IN_SHADOW_MODE: True}, shadow_bypass=False)
+    assert coord_new.controls["shadow_mode"] is True
+    sw_new = GridIQSwitch(coord_new, sw_desc)
+    assert sw_new.is_on is True
+
+    coord_auto = _make_coordinator(fake_hass, {}, shadow_bypass=False)
+    sw_auto = GridIQSwitch(coord_auto, sw_desc)
+    assert sw_auto.is_on is True
+
+    sw_auto.async_write_ha_state = lambda: None
+    coord_auto.async_calculate_overnight_target = _noop_async
+    coord_auto.async_run_tariff_simulation = _noop_async
+    coord_auto.async_run_dispatcher = _noop_async
+    await sw_auto.async_turn_off()
+    assert coord_auto.storage.get_shadow_mode_bypass() is True
+    assert sw_auto.is_on is False
+
+
+def test_v090_beta6_existing_live_deployment_completely_unaffected_on_upgrade(
+    fake_hass: Any,
+) -> None:
+    """Existing live UK grid-tied deployments (no CONF_START_IN_SHADOW_MODE, >=7d history) stay Live with Shadow Mode OFF, On-Grid status, and GBP/kWh units untouched."""
+    from custom_components.gridiq.const import CONF_BATTERY_SOC, CONF_MARKET_REGION, MARKET_REGION_UK
+    from custom_components.gridiq.sensor import GridIQSensor, SENSORS
+    from custom_components.gridiq.switch import GridIQSwitch, SWITCHES
+
+    coord = _make_coordinator(
+        fake_hass,
+        {CONF_MARKET_REGION: MARKET_REGION_UK, CONF_BATTERY_SOC: "sensor.soc"},
+        shadow_bypass=False,
+    )
+    for d in range(1, 10):
+        coord.storage.data["daily_usage_history"][f"2026-12-{d:02d}"] = [1.0] * 24
+
+    assert coord.controls["shadow_mode"] is False
+    assert coord.data["grid_switch_debug"] == "On-Grid (Connected)"
+
+    sw_desc = next(d for d in SWITCHES if d.key == "shadow_mode")
+    sw = GridIQSwitch(coord, sw_desc)
+    assert sw.is_on is False
+
+    s_map = {d.key: d for d in SENSORS}
+    imp_s = GridIQSensor(coord, s_map["active_import_rate"])
+    spend_s = GridIQSensor(coord, s_map["daily_electricity_spend"])
+    assert getattr(imp_s, "_attr_native_unit_of_measurement", s_map["active_import_rate"].native_unit_of_measurement) == "GBP/kWh"
+    assert getattr(spend_s, "_attr_native_unit_of_measurement", s_map["daily_electricity_spend"].native_unit_of_measurement) == "GBP"
+    assert getattr(spend_s, "_attr_icon", s_map["daily_electricity_spend"].icon) == "mdi:currency-gbp"
+
+
+@pytest.mark.asyncio
+async def test_v090_beta6_issue17_offgrid_bypasses_uk_tariff_standing_charge_and_fixes_grid_status(
+    fake_hass: Any,
+) -> None:
+    """Issue #17 #3 & #5: Off-Grid mode zeroes utility import/export rates and standing charges, sets pairing label to Off-Grid, and updates grid_switch_debug away from 'On-Grid (Connected)'."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_SOC,
+        CONF_GEN_CONTROL_METHOD,
+        CONF_GEN_POWER_ENTITY,
+        CONF_MARKET_REGION,
+        GEN_CTRL_ADVISORY,
+        MARKET_REGION_OFFGRID,
+    )
+    from custom_components.gridiq.engines.billing import update_billing_in_memory
+    from custom_components.gridiq.engines.dispatcher import async_execute_dispatch
+
+    fake_hass.states.set("sensor.og_soc", "70", {"unit_of_measurement": "%"})
+    fake_hass.states.set("sensor.og_gen_p", "0", {"unit_of_measurement": "W"})
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_MARKET_REGION: MARKET_REGION_OFFGRID,
+            CONF_BATTERY_SOC: "sensor.og_soc",
+            CONF_GEN_CONTROL_METHOD: GEN_CTRL_ADVISORY,
+            CONF_GEN_POWER_ENTITY: "sensor.og_gen_p",
+        },
+    )
+
+    assert coord.data["grid_switch_debug"] == "Off-Grid (Solar + Battery)"
+    assert coord.data["active_import_rate_gbp"] == 0.0
+
+    update_billing_in_memory(coord, now=datetime.datetime(2027, 1, 2, 12, 0, 0))
+    assert coord.data["active_import_rate_gbp"] == 0.0
+    assert coord.data["active_export_rate_gbp"] == 0.0
+    assert coord.data["daily_electricity_spend_gbp"] == 0.0
+    assert coord.data["active_import_rate_attrs"]["tariff_mode"] == "Off-Grid (No Utility Grid)"
+
+    await async_execute_dispatch(coord)
+    assert coord.data["grid_switch_debug"] == "Off-Grid (Solar + Battery)"
+
+    fake_hass.states.set("sensor.og_gen_p", "3500", {"unit_of_measurement": "W"})
+    await async_execute_dispatch(coord)
+    assert coord.data["grid_switch_debug"] == "Off-Grid (Generator Running)"
+
+
+def test_v090_beta6_issue17_rate_sensors_use_configured_currency_unit(fake_hass: Any) -> None:
+    """Issue #17 #4: active_import_rate and active_export_rate use USD/kWh (not hardcoded GBP/kWh) when currency is USD."""
+    from custom_components.gridiq.const import CONF_CURRENCY_CODE
+    from custom_components.gridiq.sensor import GridIQSensor, SENSORS
+
+    coord = _make_coordinator(fake_hass, {CONF_CURRENCY_CODE: "USD"})
+    s_map = {d.key: d for d in SENSORS}
+    imp_s = GridIQSensor(coord, s_map["active_import_rate"])
+    exp_s = GridIQSensor(coord, s_map["active_export_rate"])
+    spend_s = GridIQSensor(coord, s_map["daily_electricity_spend"])
+    assert getattr(imp_s, "_attr_native_unit_of_measurement", None) == "USD/kWh"
+    assert getattr(exp_s, "_attr_native_unit_of_measurement", None) == "USD/kWh"
+    assert getattr(spend_s, "_attr_native_unit_of_measurement", None) == "USD"
+    assert getattr(spend_s, "_attr_icon", None) == "mdi:currency-usd"
+
+
+def test_v090_beta6_issue17_victron_gx_excludes_gx_device_pv_energy_and_prefers_yield_today(
+    fake_hass: Any,
+) -> None:
+    """Issue #17 #6: Victron GX auto-discovery never selects non-daily sensor.gx_device_pv_energy and cleanly prefers SmartSolar yield_today."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.inverters.victron_gx import VictronGXInverterAdapter
+    from custom_components.gridiq.const import CONF_PV_DAILY
+
+    ent_reg = er.async_get(fake_hass)
+
+    def _add(eid: str, state: str, attrs: dict[str, Any]) -> None:
+        fake_hass.states.set(eid, state, attrs)
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain="sensor", platform="victron_gx",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="gx_1",
+            original_name=eid, name=None,
+            device_class=attrs.get("device_class"),
+            original_device_class=attrs.get("device_class"),
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+        )
+
+    _add("sensor.gx_device_pv_energy", "18.656", {"device_class": "energy", "unit_of_measurement": "kWh"})
+    adapter = VictronGXInverterAdapter()
+    disc_only_bad = adapter.discover(fake_hass)
+    assert CONF_PV_DAILY not in disc_only_bad, "Must NOT auto-select non-daily gx_device_pv_energy!"
+
+    _add("sensor.smartsolar_mppt_yield_today", "2.87", {"device_class": "energy", "unit_of_measurement": "kWh"})
+    disc_good = adapter.discover(fake_hass)
+    assert disc_good[CONF_PV_DAILY] == "sensor.smartsolar_mppt_yield_today"
+
+
+@pytest.mark.asyncio
+async def test_v090_beta6_replay_bundle_offgrid_and_secondary_battery_audits_and_markdown() -> None:
+    """Diagnostics & tests/replay_bundle.py audit Off-Grid Solar+Generator and 1+1 Secondary Battery bundles and format clean Markdown triage reports."""
+    import replay_bundle as _rb
+
+    og_bundle = _rb.build_sample_offgrid_bundle()
+    og_rep = await _rb.async_replay_dispatch(og_bundle)
+    assert og_rep.offgrid_mode is True
+    og_ids = {c["id"]: c for c in og_rep.health_checks["checks"]}
+    assert og_ids["tariffs_and_forecasts"]["status"] == "ok"
+    assert "Off-Grid" in og_ids["tariffs_and_forecasts"]["detail"]
+    assert og_ids["offgrid_generator"]["status"] == "ok"
+    og_md = _rb.format_replay_markdown(og_rep, branch="dev")
+    assert "Off-Grid (Solar + Generator)" in og_md
+
+    dual_bundle = _rb.build_sample_dual_battery_bundle()
+    dual_rep = await _rb.async_replay_dispatch(dual_bundle)
+    assert dual_rep.secondary_battery_enabled is True
+    assert dual_rep.secondary_battery_backend == "marstek_venus"
+    dual_ids = {c["id"]: c for c in dual_rep.health_checks["checks"]}
+    assert dual_ids["secondary_battery"]["status"] == "ok"
+    dual_md = _rb.format_replay_markdown(dual_rep, branch="dev")
+    assert "Secondary Battery (1+1)" in dual_md
+    assert "marstek_venus" in dual_md
+
+
+def test_v090_beta6_diagnostics_flags_offgrid_stale_ess_and_secondary_duplicate_soc(
+    fake_hass: Any,
+) -> None:
+    """Tier 2 Health Checks warn when grid-tied Victron ESS entities remain mapped in Off-Grid mode, and error when Secondary SoC duplicates Primary SoC."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_SOC,
+        CONF_ENABLE_SECONDARY_BATTERY,
+        CONF_GEN_CONTROL_METHOD,
+        CONF_GX_VEBUS_MODE_ENTITY,
+        CONF_MARKET_REGION,
+        CONF_SEC_BATTERY_SOC,
+        CONF_SEC_INVERTER_BACKEND,
+        GEN_CTRL_ADVISORY,
+        MARKET_REGION_OFFGRID,
+    )
+    from custom_components.gridiq.diagnostics import run_health_checks
+
+    fake_hass.states.set("sensor.pri_soc", "60", {"unit_of_measurement": "%"})
+    coord_og = _make_coordinator(
+        fake_hass,
+        {
+            CONF_MARKET_REGION: MARKET_REGION_OFFGRID,
+            CONF_BATTERY_SOC: "sensor.pri_soc",
+            CONF_GEN_CONTROL_METHOD: GEN_CTRL_ADVISORY,
+            CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+        },
+    )
+    hc_og = {c["id"]: c for c in run_health_checks(coord_og)["checks"]}
+    assert hc_og["offgrid_generator"]["status"] == "warn"
+    assert "gx_vebus_mode_entity" in hc_og["offgrid_generator"]["detail"]
+
+    coord_dup = _make_coordinator(
+        fake_hass,
+        {
+            CONF_BATTERY_SOC: "sensor.pri_soc",
+            CONF_ENABLE_SECONDARY_BATTERY: True,
+            CONF_SEC_INVERTER_BACKEND: "marstek_venus",
+            CONF_SEC_BATTERY_SOC: "sensor.pri_soc",
+        },
+    )
+    hc_dup = {c["id"]: c for c in run_health_checks(coord_dup)["checks"]}
+    assert hc_dup["secondary_battery"]["status"] == "error"
+
+
+def test_v090_beta6_readme_badge_parity() -> None:
+    """README test count badge matches actual pytest function count at v0.9.0-beta.6, and replay CLI smoke flags exit 0."""
+    import re
+    import replay_bundle as _rb
+
+    root_dir = Path(__file__).resolve().parents[1]
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+    assert _rb.main(["--sample-offgrid"]) == 0
+    assert _rb.main(["--sample-dual-battery"]) == 0

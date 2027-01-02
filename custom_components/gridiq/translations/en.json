@@ -16,7 +16,7 @@
           "phase_mode": "Single-Phase or 3-Phase Supply",
           "enable_heat_pump": "Enable Heat Pump & Home Heat-Loss Modeling",
           "enable_ev": "Enable EV Charging & Smart Tariff Coordination",
-          "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods",
+          "enable_off_grid_idle": "Enable Grid-Tied Islanding / Backup Transfer (Victron Only)",
           "override_discovered_entities": "Review or override auto-detected inverter entities",
           "enable_inverter_battery": "Home Battery / Inverter",
           "enable_solar_pv": "Solar Panels (PV)"
@@ -119,7 +119,7 @@
         },
         "data_description": {
           "battery_soc": "Current battery charge percentage (0–100%). Used for runway protection, overnight targets, and 48-hour simulations.",
-          "battery_power": "Instantaneous battery power in W or kW (+ charging, - discharging).",
+          "battery_power": "Instantaneous battery power in W or kW (+ charging, - discharging). Note: GridIQ's exposed sensor.gridiq_battery_power negates this to follow Home Assistant Energy Dashboard's standard (+ discharging / - charging).",
           "invert_battery_power": "Turn ON if your inverter reports positive (+) power when discharging and negative (-) when charging.",
           "pv_power": "Total live solar generation across all arrays in W or kW.",
           "pv_daily": "Cumulative daily solar generation (kWh, resets at midnight).",
@@ -587,7 +587,7 @@
           "phase_l2": "Phase L2 Load Power",
           "phase_l3": "Phase L3 Load Power",
           "phase_mode": "Single-Phase or 3-Phase Supply",
-          "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods",
+          "enable_off_grid_idle": "Enable Grid-Tied Islanding / Backup Transfer (Victron Only)",
           "gx_grid_setpoint_entity": "Victron GX ESS Grid Setpoint Entity (number)",
           "gx_ess_min_soc_entity": "Victron GX ESS Minimum SoC Entity (number)",
           "gx_vebus_mode_entity": "Victron GX VE.Bus Inverter Mode Entity (select)",

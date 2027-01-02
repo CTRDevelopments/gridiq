@@ -397,6 +397,10 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             self._attr_is_on = bool(
                 self.coordinator.controls.get("dispatcher_enable", self._attr_is_on)
             )
+        elif self.entity_description.key == "shadow_mode":
+            from .engines.load_forecaster import get_shadow_mode_status
+
+            self._attr_is_on = bool(get_shadow_mode_status(self.coordinator).get("active", False))
         return self._attr_is_on
 
     async def async_added_to_hass(self) -> None:
@@ -544,6 +548,8 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
                 ess_mode="Stop",
             )
             await self.coordinator.storage.async_save()
+        elif self.entity_description.key == "shadow_mode":
+            self.coordinator.storage.set_shadow_mode_bypass(True)
         elif (
             self.entity_description.key == "ev_display_control"
             and self.coordinator.supports_display_lock

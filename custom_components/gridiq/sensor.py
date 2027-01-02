@@ -530,6 +530,15 @@ class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
         self._attr_device_info = coordinator.device_info
         if description.device_class == SensorDeviceClass.MONETARY or description.key == "verified_30d_savings":
             self._attr_native_unit_of_measurement = coordinator.currency_code
+            if description.icon == "mdi:currency-gbp":
+                cc = str(coordinator.currency_code or "GBP").upper()
+                self._attr_icon = (
+                    "mdi:currency-usd"
+                    if cc in ("USD", "CAD", "AUD", "NZD")
+                    else ("mdi:currency-eur" if cc == "EUR" else ("mdi:currency-gbp" if cc == "GBP" else "mdi:cash"))
+                )
+        elif description.native_unit_of_measurement == "GBP/kWh":
+            self._attr_native_unit_of_measurement = f"{coordinator.currency_code}/kWh"
 
     @property
     def native_value(self) -> Any:

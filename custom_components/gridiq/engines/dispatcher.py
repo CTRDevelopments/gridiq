@@ -1780,6 +1780,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         from .offgrid_generator import async_execute_offgrid_dispatch, get_generator_rated_kw
 
         og_payload = await async_execute_offgrid_dispatch(coordinator)
+        coordinator.data["grid_switch_debug"] = (
+            "Off-Grid (Generator Running)"
+            if og_payload.get("running")
+            else "Off-Grid (Solar + Battery)"
+        )
         _og_adapter = get_active_inverter_adapter(coordinator)
         _og_caps = _og_adapter.effective_capabilities(coordinator.config)
         _og_tel = _og_adapter.read_telemetry(coordinator.hass, coordinator.config)

@@ -369,10 +369,10 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
                 "pv_yield",
                 "solar_yield",
                 "daily_pv",
-                "pv_energy",
+                "solar_today",
             ),
-            prefer=("today", "daily", "gx_device", "system_0", "system"),
-            exclude=("yesterday", "total", "lifetime", "power", *_EV_EXCLUDE),
+            prefer=("yield_today", "today", "daily"),
+            exclude=("yesterday", "total", "lifetime", "power", "gx_device_pv_energy", "pv_energy", *_EV_EXCLUDE),
             device_classes=("energy",),
             require_energy=True,
         )

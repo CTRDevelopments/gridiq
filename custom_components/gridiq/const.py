@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.9.0-beta.5"
+VERSION = "0.9.0-beta.6"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -731,6 +731,7 @@ PLAN_OVERRIDE_TIMED_BOOST = "timed_boost"
 PLAN_OVERRIDE_MIN_FROST_TEMP_C = 14.0
 
 # Shadow Mode (Read-Only Learning & Paper-Trading — v0.8.0-beta.19)
+CONF_START_IN_SHADOW_MODE = "start_in_shadow_mode"
 DEFAULT_SHADOW_MODE = False
 CONTROL_SCOPE_FULL = "Full Control (Charge & Export)"
 CONTROL_SCOPE_CHARGE_ONLY = "Charge-Only (No Forced Export)"

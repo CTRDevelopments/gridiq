@@ -163,6 +163,7 @@ from .const import (
     DEFAULT_MIN_TARGET_SOC,
     DEFAULT_OFFPEAK_BUY_GBP,
     DEFAULT_OFFPEAK_CHARGE_MODE,
+    CONF_START_IN_SHADOW_MODE,
     DEFAULT_SHADOW_MODE,
     DEFAULT_PEAK_BUY_GBP,
     DEFAULT_ROUND_TRIP_EFF,
@@ -400,7 +401,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "shadow_mode": bool(
                 self.storage.get_persisted_control("shadow_mode")
                 if self.storage.has_persisted_control("shadow_mode")
-                else DEFAULT_SHADOW_MODE
+                else bool(merged_cfg.get(CONF_START_IN_SHADOW_MODE, DEFAULT_SHADOW_MODE))
             ),
             "ess_mode": init_ess_mode,
             "control_scope": (
@@ -609,7 +610,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "target_export_attrs": {"debug_status": "Initializing"},
             "inverter_dispatch_command": "0",
             "inverter_dispatch_attrs": {},
-            "grid_switch_debug": "On-Grid (Connected)",
+            "grid_switch_debug": (
+                "Off-Grid (Solar + Battery)"
+                if str(self.config.get(CONF_MARKET_REGION, DEFAULT_MARKET_REGION)).strip().lower() == MARKET_REGION_OFFGRID
+                else "On-Grid (Connected)"
+            ),
             "phase_assist_status": "Standby (Off)",
             "phase_assist_attrs": {},
             "smart_loads_status": "Not Configured",
@@ -676,8 +681,18 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if isinstance(batt_learn, dict)
                 else [],
             },
-            "active_import_rate_gbp": DEFAULT_PEAK_BUY_GBP,
-            "active_import_rate_attrs": {"tariff_mode": "Initializing"},
+            "active_import_rate_gbp": (
+                0.0
+                if str(self.config.get(CONF_MARKET_REGION, DEFAULT_MARKET_REGION)).strip().lower() == MARKET_REGION_OFFGRID
+                else DEFAULT_PEAK_BUY_GBP
+            ),
+            "active_import_rate_attrs": {
+                "tariff_mode": (
+                    "Off-Grid (No Utility Grid)"
+                    if str(self.config.get(CONF_MARKET_REGION, DEFAULT_MARKET_REGION)).strip().lower() == MARKET_REGION_OFFGRID
+                    else "Initializing"
+                ),
+            },
             "active_export_rate_gbp": DEFAULT_FLAT_EXPORT_GBP,
             "active_export_rate_attrs": {"export_mode": "Initializing"},
             "daily_electricity_spend_gbp": round(DEFAULT_STANDING_CHARGE_GBP, 2),

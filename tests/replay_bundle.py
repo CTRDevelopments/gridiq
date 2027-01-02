@@ -91,6 +91,9 @@ class ReplayReport:
     unwrapped_ha_envelope: bool = False
     inverter_backend: str = "unknown"
     pv_coupling: str = "ac_coupled"
+    offgrid_mode: bool = False
+    secondary_battery_enabled: bool = False
+    secondary_battery_backend: str = ""
 
 
 def _unwrap_bundle_dict(data: Any) -> dict[str, Any]:
@@ -362,6 +365,80 @@ def build_sample_bundle() -> dict[str, Any]:
     return build_diagnostics_bundle(hass, coordinator, summary_only=False)
 
 
+def build_sample_offgrid_bundle() -> dict[str, Any]:
+    """Generate a self-contained Off-Grid Solar + Generator sample diagnostics bundle."""
+    hass = FakeHass()
+    hass.states.set("sensor.batt_soc", "52", {"unit_of_measurement": "%"})
+    hass.states.set("sensor.batt_pwr", "-650", {"unit_of_measurement": "W"})
+    hass.states.set("sensor.pv_pwr", "1200", {"unit_of_measurement": "W"})
+    hass.states.set("sensor.home_pwr", "1850", {"unit_of_measurement": "W"})
+    hass.states.set("switch.cerbo_gen_start", "off")
+    hass.states.set("sensor.cerbo_gen_power", "0", {"unit_of_measurement": "W"})
+
+    storage = GridIQStorage(hass)
+    storage.set_shadow_mode_bypass(True)
+    entry = ConfigEntry(
+        entry_id="sample_offgrid",
+        data={
+            "inverter_backend": "victron_gx",
+            "market_region": "offgrid",
+            "battery_soc": "sensor.batt_soc",
+            "battery_power": "sensor.batt_pwr",
+            "pv_power": "sensor.pv_pwr",
+            "home_power": "sensor.home_pwr",
+            "gen_control_method": "victron_gx_switch",
+            "gen_start_switch": "switch.cerbo_gen_start",
+            "gen_power_entity": "sensor.cerbo_gen_power",
+            "gen_rated_kw": 6.0,
+        },
+        options={},
+    )
+    coordinator = GridIQCoordinator(hass, entry, storage)
+    coordinator.data["dispatcher_attrs"] = {
+        "debug_status": "Off-Grid Standby",
+        "decision_summary": "Sample off-grid solar + battery operation",
+        "hardware_applied": True,
+    }
+    return build_diagnostics_bundle(hass, coordinator, summary_only=False)
+
+
+def build_sample_dual_battery_bundle() -> dict[str, Any]:
+    """Generate a self-contained 1+1 Mixed-Brand Dual-Battery sample diagnostics bundle."""
+    hass = FakeHass()
+    hass.states.set("sensor.batt_soc", "68", {"unit_of_measurement": "%"})
+    hass.states.set("sensor.batt_pwr", "-1100", {"unit_of_measurement": "W"})
+    hass.states.set("sensor.pv_pwr", "900", {"unit_of_measurement": "W"})
+    hass.states.set("sensor.grid_pwr", "0", {"unit_of_measurement": "W"})
+    hass.states.set("sensor.home_pwr", "2000", {"unit_of_measurement": "W"})
+    hass.states.set("sensor.marstek_soc", "82", {"unit_of_measurement": "%"})
+    hass.states.set("sensor.marstek_power", "0", {"unit_of_measurement": "W"})
+
+    storage = GridIQStorage(hass)
+    storage.set_shadow_mode_bypass(True)
+    entry = ConfigEntry(
+        entry_id="sample_dual",
+        data={
+            "inverter_backend": "victron_modbus",
+            "battery_soc": "sensor.batt_soc",
+            "battery_power": "sensor.batt_pwr",
+            "pv_power": "sensor.pv_pwr",
+            "grid_power": "sensor.grid_pwr",
+            "home_power": "sensor.home_pwr",
+            "enable_secondary_battery": True,
+            "sec_inverter_backend": "marstek_venus",
+            "sec_battery_soc": "sensor.marstek_soc",
+            "sec_battery_power": "sensor.marstek_power",
+            "sec_battery_capacity_kwh": 5.12,
+        },
+        options={},
+    )
+    coordinator = GridIQCoordinator(hass, entry, storage)
+    coordinator.data["active_import_rate_gbp"] = 0.245
+    coordinator.data["active_export_rate_gbp"] = 0.150
+    coordinator.data["secondary_battery"] = {"enabled": True, "online": True, "role_status": "Sleeping (0 W)"}
+    return build_diagnostics_bundle(hass, coordinator, summary_only=False)
+
+
 def hydrate_coordinator_from_bundle(
     bundle: dict[str, Any],
     *,
@@ -409,6 +486,8 @@ def hydrate_coordinator_from_bundle(
             "overnight_target_soc",
             "target_export_kw",
             "grid_switch_debug",
+            "offgrid",
+            "secondary_battery",
         ):
             if snap.get(k) is not None:
                 coordinator.data[k] = snap[k]
@@ -454,6 +533,9 @@ async def async_replay_dispatch(
         unwrapped_ha_envelope=unwrapped,
         inverter_backend=str(caps.get("inverter_backend") or "unknown"),
         pv_coupling=str(caps.get("pv_coupling") or "ac_coupled"),
+        offgrid_mode=bool(caps.get("offgrid_mode", getattr(coordinator, "is_offgrid_mode", False))),
+        secondary_battery_enabled=bool(caps.get("secondary_battery_enabled", False)),
+        secondary_battery_backend=str(caps.get("secondary_battery_backend") or ""),
     )
 
 
@@ -474,7 +556,9 @@ def format_replay_markdown(
         "### 🤖 GridIQ Automated Triage & Replay Report",
         "",
         f"- **Bundle Version:** `v{report.bundle_version}`{branch_txt}{env_txt}",
-        f"- **Inverter Backend:** `{report.inverter_backend}` · **PV Coupling:** `{report.pv_coupling}`",
+        f"- **Inverter Backend:** `{report.inverter_backend}` · **PV Coupling:** `{report.pv_coupling}`"
+        + (" · **Supply:** `Off-Grid (Solar + Generator)`" if report.offgrid_mode else "")
+        + (f" · **Secondary Battery (1+1):** `{report.secondary_battery_backend or 'enabled'}`" if report.secondary_battery_enabled else ""),
         f"- **Tier 2 Health Check:** {overall_ico} **`{overall}`** "
         f"({hc.get('passed', 0)} ok · {hc.get('warnings', 0)} warn · {hc.get('errors', 0)} err)",
         "",
@@ -579,6 +663,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("bundle_path", nargs="?", help="Path to a downloaded gridiq-diagnostics-*.json file")
     parser.add_argument("--sample", action="store_true", help="Run smoke test with a built-in sample bundle")
+    parser.add_argument("--sample-offgrid", action="store_true", help="Run smoke test with a built-in Off-Grid Solar + Generator sample bundle")
+    parser.add_argument("--sample-dual-battery", action="store_true", help="Run smoke test with a built-in 1+1 Dual-Battery sample bundle")
     parser.add_argument("--github", metavar="URL_OR_NUM", help="Fetch & replay directly from a GitHub Discussion or Issue URL/number")
     parser.add_argument("--event-file", metavar="PATH", help="Extract & replay from a GitHub Actions GITHUB_EVENT_PATH JSON file")
     parser.add_argument("--repo", default=DEFAULT_GITHUB_REPO, help=f"GitHub owner/repo (default: {DEFAULT_GITHUB_REPO})")
@@ -596,6 +682,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.sample:
         bundle_source = build_sample_bundle()
         source_label = "built-in --sample bundle"
+    elif args.sample_offgrid:
+        bundle_source = build_sample_offgrid_bundle()
+        source_label = "built-in --sample-offgrid bundle"
+    elif args.sample_dual_battery:
+        bundle_source = build_sample_dual_battery_bundle()
+        source_label = "built-in --sample-dual-battery bundle"
     elif args.event_file:
         extracted, source_ref = _extract_bundle_from_event_file(args.event_file, token=token)
         if extracted is None:

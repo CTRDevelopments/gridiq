@@ -198,6 +198,7 @@ from .const import (
     CONF_ENABLE_EV,
     CONF_ENABLE_HEAT_PUMP,
     CONF_ENABLE_OFF_GRID_IDLE,
+    CONF_START_IN_SHADOW_MODE,
     CONF_EV1_ADAPTER,
     CONF_EV1_CONTROL,
     CONF_EV1_CAPACITY_KWH,
@@ -1013,11 +1014,14 @@ def _validate_inverter_required_fields(
         if not config.get(req_key):
             errors[req_key] = "required_entity"
 
+    is_offgrid_cfg = str(config.get(CONF_MARKET_REGION) or "").strip().lower() == MARKET_REGION_OFFGRID
     if phase_mode == PHASE_THREE:
         for req_key in _REQUIRED_THREE_PHASE_KEYS:
+            if is_offgrid_cfg and req_key in (CONF_GRID_POWER_L1, CONF_GRID_POWER_L2, CONF_GRID_POWER_L3):
+                continue
             if not config.get(req_key):
                 errors[req_key] = "required_entity"
-    else:
+    elif not is_offgrid_cfg:
         has_signed_grid = bool(config.get(CONF_GRID_POWER))
         has_split_grid = bool(
             config.get(CONF_GRID_IMPORT_POWER) or config.get(CONF_GRID_EXPORT_POWER)
@@ -1028,11 +1032,9 @@ def _validate_inverter_required_fields(
         elif backend_id in (*SOLAX_FAMILY_BACKENDS, *SUNSYNK_DEYE_BACKENDS, *WHOLE_HOME_HYBRID_BACKENDS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY, INVERTER_BACKEND_SOLAREDGE):
             if not has_signed_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
-        else:
+        elif backend_id != INVERTER_BACKEND_VICTRON_GX:
             if not has_signed_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
-            if not config.get(CONF_HOME_POWER):
-                errors[CONF_HOME_POWER] = "required_entity"
 
     if require_ac_rating:
         raw_ac = config.get(CONF_INVERTER_OFFGRID_LIMIT_KW)
@@ -1252,10 +1254,11 @@ def _unified_inverter_schema(
                 }
             )
         else:
+            is_og_form = str(defaults.get(CONF_MARKET_REGION) or "").strip().lower() == MARKET_REGION_OFFGRID
             schema.update(
                 {
-                    _req_or_opt(CONF_GRID_POWER): _entity_sel("sensor", "power"),
-                    _req_or_opt(CONF_HOME_POWER): _entity_sel("sensor", "power"),
+                    (_opt(CONF_GRID_POWER) if (is_og_form or backend == INVERTER_BACKEND_VICTRON_GX) else _req_or_opt(CONF_GRID_POWER)): _entity_sel("sensor", "power"),
+                    _opt(CONF_HOME_POWER): _entity_sel("sensor", "power"),
                 }
             )
 
@@ -3995,6 +3998,76 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    @staticmethod
+    def _visible_inverter_optional_keys(backend: str, phase_mode: str) -> tuple[str, ...]:
+        """Return every optional entity key rendered on the Inverter form so cleared fields stay cleared."""
+        keys: list[str] = [
+            CONF_BATTERY_SOC,
+            CONF_BATTERY_POWER,
+            CONF_BATTERY_CHARGE_POWER,
+            CONF_BATTERY_DISCHARGE_POWER,
+            CONF_BATTERY_TEMP,
+            CONF_BATTERY_VOLTAGE_ENTITY,
+            CONF_BMS_CHARGE_LIMIT_ENTITY,
+            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
+            CONF_PV_POWER,
+            CONF_PV_DAILY,
+            CONF_GRID_SWITCH_POSITION,
+            CONF_GRID_OUTAGE_SENSOR,
+            CONF_EXPORT_LIMIT_ENTITY,
+            CONF_INVERTER_OFFGRID_LIMIT_KW,
+        ]
+        if phase_mode == PHASE_THREE:
+            keys.extend(_REQUIRED_THREE_PHASE_KEYS)
+        else:
+            keys.extend((CONF_GRID_POWER, CONF_GRID_IMPORT_POWER, CONF_GRID_EXPORT_POWER, CONF_HOME_POWER))
+        if backend == INVERTER_BACKEND_VICTRON_GX:
+            keys.extend(_REQUIRED_GX_CONTROL_KEYS)
+        elif backend == INVERTER_BACKEND_MODBUS:
+            keys.append(CONF_MIN_SOC_ENTITY)
+        elif backend == INVERTER_BACKEND_SOLAX_MODBUS:
+            keys.extend(_SOLAX_OPTIONAL_CONTROL_KEYS)
+        elif backend in (INVERTER_BACKEND_SOLIS, INVERTER_BACKEND_GROWATT):
+            keys.extend(_SOLIS_GROWATT_OPTIONAL_CONTROL_KEYS)
+        elif backend == INVERTER_BACKEND_SOFAR:
+            keys.extend(_SOFAR_OPTIONAL_CONTROL_KEYS)
+        elif backend in SUNSYNK_DEYE_BACKENDS:
+            keys.extend(_SUNSYNK_DEYE_OPTIONAL_CONTROL_KEYS)
+        elif backend == INVERTER_BACKEND_GOODWE:
+            keys.extend(_GOODWE_OPTIONAL_CONTROL_KEYS)
+        elif backend == INVERTER_BACKEND_ANKER_SOLIX:
+            keys.extend(_ANKER_SOLIX_OPTIONAL_CONTROL_KEYS)
+        elif backend in WHOLE_HOME_HYBRID_BACKENDS:
+            keys.extend(_WHOLE_HOME_HYBRID_OPTIONAL_CONTROL_KEYS)
+        elif backend in PLUGIN_BATTERY_BACKENDS:
+            keys.extend(_PLUGIN_BATTERY_OPTIONAL_CONTROL_KEYS)
+        elif backend == INVERTER_BACKEND_SIGENERGY:
+            keys.extend(_SIGEN_OPTIONAL_CONTROL_KEYS)
+        elif backend == INVERTER_BACKEND_SOLAREDGE:
+            keys.extend(_SOLAREDGE_OPTIONAL_CONTROL_KEYS)
+        elif backend == INVERTER_BACKEND_GIVENERGY:
+            keys.extend(_GIVENERGY_OPTIONAL_CONTROL_KEYS)
+        elif backend == INVERTER_BACKEND_FOXESS:
+            keys.extend(_FOXESS_OPTIONAL_CONTROL_KEYS)
+        elif backend == INVERTER_BACKEND_LUXPOWER:
+            keys.extend(_LUXPOWER_OPTIONAL_CONTROL_KEYS)
+        elif backend == INVERTER_BACKEND_GENERIC:
+            keys.extend(
+                (
+                    CONF_WORK_MODE_ENTITY,
+                    CONF_MIN_SOC_ENTITY,
+                    CONF_CHARGE_POWER_LIMIT_ENTITY,
+                    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+                    CONF_FORCE_CHARGE_SWITCH_ENTITY,
+                    CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+                    CONF_MODE_OPT_SELF_USE,
+                    CONF_MODE_OPT_HOLD,
+                    CONF_MODE_OPT_FORCE_CHARGE,
+                    CONF_MODE_OPT_FORCE_DISCHARGE,
+                )
+            )
+        return tuple(keys)
+
     async def async_step_inverter(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
@@ -4005,6 +4078,10 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             self._data.update(user_input)
+            # Explicitly clear any optional entity the user removed from the form so auto-detected controls never resurrect!
+            for opt_key in self._visible_inverter_optional_keys(backend_id, phase_mode):
+                if not user_input.get(opt_key):
+                    self._data[opt_key] = None
             if CONF_INVERTER_OFFGRID_LIMIT_KW not in user_input:
                 self._data.pop(CONF_INVERTER_OFFGRID_LIMIT_KW, None)
             errors = _validate_inverter_required_fields(
@@ -4059,6 +4136,12 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if resolved:
                     clean[CONF_TARIFF_REGION] = resolved
             self._data.update(clean)
+            if prev_market == MARKET_REGION_OFFGRID and str(clean.get(CONF_MARKET_REGION) or prev_market).strip().lower() == MARKET_REGION_OFFGRID:
+                for og_opt in (CONF_GEN_START_SWITCH, CONF_GEN_POWER_ENTITY, CONF_SOLCAST_TODAY, CONF_SOLCAST_TOMORROW):
+                    if not clean.get(og_opt):
+                        self._data[og_opt] = None
+                if str(self._data.get(CONF_GEN_CONTROL_METHOD) or "") == GEN_CTRL_ADVISORY:
+                    self._data[CONF_GEN_START_SWITCH] = None
 
             new_solar = str(self._data.get(CONF_SOLAR_FORECAST_BACKEND) or DEFAULT_SOLAR_FORECAST_BACKEND).strip().lower()
             if new_solar != prev_solar:
@@ -4534,6 +4617,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     def _create_gridiq_entry(self) -> FlowResult:
+        self._data.setdefault(CONF_START_IN_SHADOW_MODE, True)
         return self.async_create_entry(title="GridIQ Energy Controller", data=self._data)
 
     @staticmethod
@@ -4792,9 +4876,15 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
             current = merged
 
-        # Auto-suggest discovered Grid Outage / Backup sensor if unmapped on existing installs
+        # Auto-suggest discovered Grid Outage / Backup sensor ONLY on grid-tied installs where user has not cleared it
         form_defaults = dict(current)
-        if not form_defaults.get(CONF_GRID_OUTAGE_SENSOR) and CONF_GRID_OUTAGE_SENSOR not in self._updated:
+        is_offgrid_existing = str(form_defaults.get(CONF_MARKET_REGION) or "").strip().lower() == MARKET_REGION_OFFGRID
+        outage_explicitly_cleared = (
+            CONF_GRID_OUTAGE_SENSOR in self._updated
+            or (CONF_GRID_OUTAGE_SENSOR in self.config_entry.options and not self.config_entry.options.get(CONF_GRID_OUTAGE_SENSOR))
+            or (CONF_GRID_OUTAGE_SENSOR in self.config_entry.data and self.config_entry.data.get(CONF_GRID_OUTAGE_SENSOR) is None)
+        )
+        if not is_offgrid_existing and not form_defaults.get(CONF_GRID_OUTAGE_SENSOR) and not outage_explicitly_cleared:
             from .engines.grid_outage import discover_grid_outage_sensor
 
             cur_backend = str(
@@ -4887,6 +4977,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.extend((CONF_AXLE_API_TOKEN, CONF_AXLE_EVENT_ENTITY))
 
             self._store_step(user_input, tuple(visible_optional))
+            if str(user_input.get(CONF_GEN_CONTROL_METHOD) or "") == GEN_CTRL_ADVISORY:
+                self._updated[CONF_GEN_START_SWITCH] = None
             self._updated[CONF_COMPARE_TARIFF_PAIRINGS] = list(
                 user_input.get(CONF_COMPARE_TARIFF_PAIRINGS, [])
             )

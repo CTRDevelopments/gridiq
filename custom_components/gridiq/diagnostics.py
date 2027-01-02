@@ -37,6 +37,17 @@ from .const import (
     CONF_BATTERY_DISCHARGE_POWER,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    GEN_CTRL_VICTRON_MODBUS,
+    GEN_CTRL_ADVISORY,
+    CONF_SEC_INVERTER_BACKEND,
+    CONF_SEC_BATTERY_SOC,
+    CONF_SEC_BATTERY_POWER,
+    CONF_GX_VEBUS_MODE_ENTITY,
+    CONF_GX_GRID_SETPOINT_ENTITY,
+    CONF_GEN_START_SWITCH,
+    CONF_GEN_POWER_ENTITY,
+    CONF_GEN_CONTROL_METHOD,
+    CONF_ENABLE_SECONDARY_BATTERY,
     CONF_EV_POWER,
     CONF_FLEX_NOTIFY_TARGETS,
     CONF_GRID_EXPORT_POWER,
@@ -370,31 +381,38 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
     else:
         is_three = _is_three_phase_config(coordinator)
         active_checks: list[tuple[str, str]] = []
+        is_offgrid_diag = bool(getattr(coordinator, "is_offgrid_mode", False))
         if is_three:
+            if not is_offgrid_diag:
+                active_checks.extend(
+                    [
+                        ("Grid Power L1", CONF_GRID_POWER_L1),
+                        ("Grid Power L2", CONF_GRID_POWER_L2),
+                        ("Grid Power L3", CONF_GRID_POWER_L3),
+                    ]
+                )
             active_checks.extend(
                 [
-                    ("Grid Power L1", CONF_GRID_POWER_L1),
-                    ("Grid Power L2", CONF_GRID_POWER_L2),
-                    ("Grid Power L3", CONF_GRID_POWER_L3),
                     ("Load Power L1", CONF_PHASE_L1),
                     ("Load Power L2", CONF_PHASE_L2),
                     ("Load Power L3", CONF_PHASE_L3),
                 ]
             )
         else:
-            has_split_grid = bool(
-                coordinator.get_entity_id(CONF_GRID_IMPORT_POWER)
-                or coordinator.get_entity_id(CONF_GRID_EXPORT_POWER)
-            )
-            if has_split_grid:
-                active_checks.extend(
-                    [
-                        ("Grid Import Power", CONF_GRID_IMPORT_POWER),
-                        ("Grid Export Power", CONF_GRID_EXPORT_POWER),
-                    ]
+            if not is_offgrid_diag:
+                has_split_grid = bool(
+                    coordinator.get_entity_id(CONF_GRID_IMPORT_POWER)
+                    or coordinator.get_entity_id(CONF_GRID_EXPORT_POWER)
                 )
-            else:
-                active_checks.append(("Grid Power", CONF_GRID_POWER))
+                if has_split_grid:
+                    active_checks.extend(
+                        [
+                            ("Grid Import Power", CONF_GRID_IMPORT_POWER),
+                            ("Grid Export Power", CONF_GRID_EXPORT_POWER),
+                        ]
+                    )
+                else:
+                    active_checks.append(("Grid Power", CONF_GRID_POWER))
             active_checks.append(("Home Power", CONF_HOME_POWER))
 
         active_checks.extend(
@@ -590,7 +608,14 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
     # 5. Tariffs & Forecast Readiness
     imp_rate = _get_active_rate_gbp(coordinator, "import")
     exp_rate = _get_active_rate_gbp(coordinator, "export")
-    if imp_rate is None and exp_rate is None:
+    if getattr(coordinator, "is_offgrid_mode", False):
+        _add(
+            "tariffs_and_forecasts",
+            "Tariff Rates & Forecasts",
+            "ok",
+            "Off-Grid (Solar + Generator) mode active — utility tariffs and standing charges cleanly bypassed.",
+        )
+    elif imp_rate is None and exp_rate is None:
         _add(
             "tariffs_and_forecasts",
             "Tariff Rates & Forecasts",
@@ -712,6 +737,82 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
             "Run Test Inverter (2 min) in Controls → Hardware Commissioning & Scorecard to verify live watt responses.",
         )
 
+    # 8. Off-Grid Solar + Generator Audit (emitted only in Off-Grid mode)
+    if getattr(coordinator, "is_offgrid_mode", False):
+        cfg_og = coordinator.config or {}
+        gen_method = str(cfg_og.get(CONF_GEN_CONTROL_METHOD) or GEN_CTRL_ADVISORY)
+        gen_sw = str(cfg_og.get(CONF_GEN_START_SWITCH) or "").strip()
+        og_data = coordinator.data.get("offgrid") if isinstance(coordinator.data.get("offgrid"), dict) else {}
+        stale_grid_ctrl = [
+            k
+            for k in (CONF_GX_GRID_SETPOINT_ENTITY, CONF_GX_VEBUS_MODE_ENTITY)
+            if cfg_og.get(k)
+        ]
+        if og_data.get("fault_active"):
+            _add(
+                "offgrid_generator",
+                "Off-Grid Generator Controller",
+                "error",
+                f"Generator start fault active: {og_data.get('fault_reason') or 'no output within 3 minutes'}.",
+                "Inspect fuel level, starter battery, and transfer switch before clearing lockout.",
+            )
+        elif gen_method not in (GEN_CTRL_ADVISORY, GEN_CTRL_VICTRON_MODBUS) and not _is_entity_live(hass, gen_sw):
+            _add(
+                "offgrid_generator",
+                "Off-Grid Generator Controller",
+                "warn",
+                f"Generator control ({gen_method}) has missing or unavailable start switch ({gen_sw or 'unmapped'}).",
+                "Map a live Generator Manual Start switch under Configure → Tariffs & Forecasts, or switch to Monitor Only.",
+            )
+        elif stale_grid_ctrl:
+            _add(
+                "offgrid_generator",
+                "Off-Grid Generator Controller",
+                "warn",
+                f"Off-Grid mode is active ({gen_method}) while grid-tied Victron ESS entities remain mapped ({', '.join(stale_grid_ctrl)}).",
+                "Clear unused ESS control entities under Configure → Inverter, Battery & Grid if you want pure off-grid monitoring.",
+            )
+        else:
+            og_st = str(og_data.get("status") or ("Monitor Only" if gen_method == GEN_CTRL_ADVISORY else "Standby"))
+            _add(
+                "offgrid_generator",
+                "Off-Grid Generator Controller",
+                "ok",
+                f"Off-Grid mode ({gen_method}) healthy · {og_st}.",
+            )
+
+    # 9. Secondary Battery (1+1 Dual-Inverter) Audit (emitted only when enabled)
+    if bool((coordinator.config or {}).get(CONF_ENABLE_SECONDARY_BATTERY, False)):
+        cfg_sec = coordinator.config or {}
+        sec_backend = str(cfg_sec.get(CONF_SEC_INVERTER_BACKEND) or "generic_manual")
+        sec_soc_eid = str(cfg_sec.get(CONF_SEC_BATTERY_SOC) or "").strip()
+        pri_soc_eid = str(cfg_sec.get(CONF_BATTERY_SOC) or "").strip()
+        sec_data = coordinator.data.get("secondary_battery") if isinstance(coordinator.data.get("secondary_battery"), dict) else {}
+        if sec_soc_eid and pri_soc_eid and sec_soc_eid == pri_soc_eid:
+            _add(
+                "secondary_battery",
+                "Secondary Battery (1+1)",
+                "error",
+                f"Secondary Battery SoC ({sec_soc_eid}) is mapped to the same entity as Primary Battery SoC.",
+                "Map the second battery's own SoC sensor under Configure → Secondary Battery / Inverter.",
+            )
+        elif not sec_soc_eid or not _is_entity_live(hass, sec_soc_eid):
+            _add(
+                "secondary_battery",
+                "Secondary Battery (1+1)",
+                "warn",
+                f"Secondary Battery ({sec_backend}) SoC sensor ({sec_soc_eid or 'unmapped'}) is unavailable — safely falling back to Primary only.",
+                "Verify the secondary battery integration is online or update Secondary SoC under Configure → Secondary Battery / Inverter.",
+            )
+        else:
+            sec_role = str(sec_data.get("role_status") or ("Online" if sec_data.get("online", True) else "Offline"))
+            _add(
+                "secondary_battery",
+                "Secondary Battery (1+1)",
+                "ok",
+                f"Secondary Battery ({sec_backend}) live · {sec_role} (zero-circulation bus lock active).",
+            )
+
     errors = sum(1 for c in checks if c["status"] == "error")
     warnings = sum(1 for c in checks if c["status"] == "warn")
     passed = sum(1 for c in checks if c["status"] == "ok")
@@ -822,6 +923,8 @@ def build_diagnostics_bundle(
             "smart_loads_enabled": bool(getattr(coordinator, "smart_loads_enabled", False)),
             "offgrid_mode": bool(getattr(coordinator, "is_offgrid_mode", False)),
             "offgrid_visual_scene": str(getattr(coordinator, "offgrid_visual_scene", "home")),
+            "secondary_battery_enabled": bool((coordinator.config or {}).get(CONF_ENABLE_SECONDARY_BATTERY, False)),
+            "secondary_battery_backend": str((coordinator.config or {}).get(CONF_SEC_INVERTER_BACKEND) or ""),
         },
         "live_entities": _snapshot_configured_entities(hass, coordinator),
         "coordinator_snapshot": {
@@ -838,6 +941,8 @@ def build_diagnostics_bundle(
             "phase_assist_attrs": coordinator.data.get("phase_assist_attrs"),
             "smart_loads_status": coordinator.data.get("smart_loads_status"),
             "smart_loads_attrs": coordinator.data.get("smart_loads_attrs"),
+            "offgrid": coordinator.data.get("offgrid"),
+            "secondary_battery": coordinator.data.get("secondary_battery"),
             "ev_status": coordinator.data.get("ev_status"),
             "ev_status_attrs": {
                 k: v
@@ -857,6 +962,9 @@ def build_diagnostics_bundle(
             "solar_sky_cells_observed": len(sky_grid),
             "baseline_keys_saved": sorted(list((stor.get("inverter_baseline") or {}).keys()))
             if isinstance(stor.get("inverter_baseline"), dict)
+            else [],
+            "secondary_baseline_keys": sorted(list(((stor.get("hardware_baselines") or {}).get("secondary_inverter") or {}).keys()))
+            if isinstance((stor.get("hardware_baselines") or {}).get("secondary_inverter"), dict)
             else [],
             "daily_ledger_days": len(stor.get("savings_ledger", []))
             if isinstance(stor.get("savings_ledger"), list)

@@ -238,6 +238,15 @@ def _resolve_active_rates(
     coordinator: GridIQCoordinator, now_naive: datetime.datetime
 ) -> tuple[float, str, float, str, float, str]:
     """Return (import_gbp, import_mode, export_gbp, export_mode, standing_gbp, pairing_label)."""
+    if getattr(coordinator, "is_offgrid_mode", False):
+        return (
+            0.0,
+            "Off-Grid (No Utility Grid)",
+            0.0,
+            "No Export",
+            0.0,
+            "Off-Grid (Solar + Generator)",
+        )
     controls = coordinator.controls
     pairing_id = _resolve_active_pairing_id(coordinator)
     pairing = get_pairing(pairing_id)
