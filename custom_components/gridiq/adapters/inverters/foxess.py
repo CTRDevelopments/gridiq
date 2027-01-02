@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from ...const import (
     CONF_EXPORT_LIMIT_ENTITY,
@@ -898,14 +899,25 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
                     actions.append(f"chg_lim={val}")
                     any_ok = True
 
-            # Optional single-day charge period (FoxESS legacy periods cannot straddle midnight)
+            # Optional single-day charge period (bounded expiring window when hardware_failsafe_minutes is enabled)
+            cp_start = "00:00"
+            cp_end = "23:59"
+            if intent.failsafe_minutes is not None and int(intent.failsafe_minutes) >= 30:
+                now_dt = dt_util.now().replace(tzinfo=None, second=0, microsecond=0)
+                now_min = now_dt.hour * 60 + now_dt.minute
+                s_min = max(0, now_min - 5)
+                e_min = min(1439, now_min + int(intent.failsafe_minutes))
+                if e_min <= s_min + 10:
+                    s_min = max(0, e_min - 30)
+                cp_start = f"{s_min // 60:02d}:{s_min % 60:02d}"
+                cp_end = f"{e_min // 60:02d}:{e_min % 60:02d}"
             ok_cp = await self._async_update_charge_period(
                 hass,
                 config,
                 enable_force_charge=True,
                 enable_charge_from_grid=True,
-                start_hhmm="00:00",
-                end_hhmm="23:59",
+                start_hhmm=cp_start,
+                end_hhmm=cp_end,
                 actions=actions,
             )
             any_ok = any_ok or ok_cp

@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from ...const import (
     CONF_EXPORT_LIMIT_ENTITY,
@@ -671,9 +672,30 @@ class LuxPowerInverterAdapter(BaseHAEntityInverterAdapter):
         end_eid: str,
         actions: list[str],
         label: str,
+        *,
+        failsafe_minutes: int | None = None,
     ) -> None:
-        """Snapshot original Slot 1 window once and open to 00:00:00-23:59:00 so switches fire reliably."""
-        for eid, target in ((start_eid, _SLOT_OPEN_START), (end_eid, _SLOT_OPEN_END)):
+        """Snapshot original Slot 1 window once and open to 00:00:00-23:59:00 or bounded expiring window."""
+        target_start = _SLOT_OPEN_START
+        target_end = _SLOT_OPEN_END
+        if failsafe_minutes is not None and int(failsafe_minutes) >= 30:
+            now_dt = dt_util.now().replace(tzinfo=None, second=0, microsecond=0)
+            now_min = now_dt.hour * 60 + now_dt.minute
+            cur_s = _normalize_hhmmss(read_str(hass, start_eid)) if start_eid else None
+            cur_e = _normalize_hhmmss(read_str(hass, end_eid)) if end_eid else None
+            if cur_s and cur_e and (cur_s, cur_e) != (_SLOT_OPEN_START, _SLOT_OPEN_END):
+                cs_m = int(cur_s[:2]) * 60 + int(cur_s[3:5])
+                ce_m = int(cur_e[:2]) * 60 + int(cur_e[3:5])
+                if cs_m <= now_min and (ce_m - now_min) >= 20 and (ce_m - now_min) <= int(failsafe_minutes) + 15:
+                    return
+            s_min = max(0, now_min - 5)
+            e_min = min(1439, now_min + int(failsafe_minutes))
+            if e_min <= s_min + 10:
+                s_min = max(0, e_min - 30)
+            target_start = f"{s_min // 60:02d}:{s_min % 60:02d}:00"
+            target_end = f"{e_min // 60:02d}:{e_min % 60:02d}:00"
+
+        for eid, target in ((start_eid, target_start), (end_eid, target_end)):
             if not eid:
                 continue
             if eid not in self._original_slot_times:
@@ -863,6 +885,7 @@ class LuxPowerInverterAdapter(BaseHAEntityInverterAdapter):
                 str(config.get(CONF_LUX_AC_CHARGE_END1) or "").strip(),
                 actions,
                 "ac_chg",
+                failsafe_minutes=intent.failsafe_minutes,
             )
             if ac_soc_eid:
                 c_soc = max(20.0, min(100.0, float(intent.target_soc_pct or 100.0)))
@@ -900,6 +923,7 @@ class LuxPowerInverterAdapter(BaseHAEntityInverterAdapter):
                 str(config.get(CONF_LUX_DISCHARGE_END1) or "").strip(),
                 actions,
                 "dis",
+                failsafe_minutes=intent.failsafe_minutes,
             )
             if min_soc_eid and intent.target_soc_pct is not None:
                 clamped = max(1.0, min(95.0, float(intent.target_soc_pct)))

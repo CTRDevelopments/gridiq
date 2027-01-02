@@ -3666,18 +3666,18 @@ export function registerEnergyCard(shared) {
         .ov-banner-sub { color: var(--giq-text-mid); }
         /* Forward-Scheduled Deferrable Appliances (Native GridIQ Styling — Learning Editor & Agenda Strip) */
         .def-card { padding: 12px 14px; border-radius: 12px; background: var(--giq-surf-2); border: 1px solid var(--giq-bdr-1); margin-bottom: 10px; font-family: inherit; }
-        .def-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
-        .def-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-        .def-title { font-size: 13px; font-weight: 700; color: var(--giq-ink); letter-spacing: 0.01em; }
-        .def-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: var(--giq-surf-3); color: var(--giq-text-mid); border: 1px solid var(--giq-bdr-1); }
+        .def-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+        .def-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+        .def-title { font-size: 13px; font-weight: 700; color: var(--giq-ink); letter-spacing: 0.01em; white-space: nowrap; }
+        .def-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: var(--giq-surf-3); color: var(--giq-text-mid); border: 1px solid var(--giq-bdr-1); white-space: nowrap; }
         .def-badge.learned { background: rgba(34, 197, 94, 0.14); color: var(--giq-green-txt); border-color: rgba(34, 197, 94, 0.34); }
         .def-badge.custom { background: rgba(245, 158, 11, 0.14); color: var(--giq-amber-txt); border-color: rgba(245, 158, 11, 0.34); }
         .def-badge.event { background: rgba(34, 197, 94, 0.14); color: var(--giq-green-txt); border-color: rgba(34, 197, 94, 0.32); }
         .def-badge.running { background: rgba(56, 189, 248, 0.16); color: var(--giq-cyan-txt); border-color: rgba(56, 189, 248, 0.38); }
-        .def-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-        .def-select { font-family: inherit; font-size: 11.5px; font-weight: 600; padding: 5px 24px 5px 10px; border-radius: 999px; background: var(--giq-surf-1); color: var(--giq-ink); border: 1px solid var(--giq-bdr-2); cursor: pointer; outline: none; width: auto; min-width: 0; }
+        .def-actions { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+        .def-select { font-family: inherit; font-size: 11px; font-weight: 600; padding: 4px 20px 4px 9px; border-radius: 999px; background: var(--giq-surf-1); color: var(--giq-ink); border: 1px solid var(--giq-bdr-2); cursor: pointer; outline: none; width: auto; min-width: 0; }
         .def-select:hover, .def-select:focus { border-color: rgba(56, 189, 248, 0.55); }
-        .def-btn, .pill-btn { font-family: inherit; font-size: 11.5px; font-weight: 600; line-height: 1.2; padding: 6px 12px; border-radius: 999px; background: var(--giq-surf-1); color: var(--giq-ink); border: 1px solid var(--giq-bdr-2); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease; white-space: nowrap; }
+        .def-btn, .pill-btn { font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1.2; padding: 5px 10px; border-radius: 999px; background: var(--giq-surf-1); color: var(--giq-ink); border: 1px solid var(--giq-bdr-2); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease; white-space: nowrap; }
         .def-btn:hover, .pill-btn:hover { background: var(--giq-surf-3); border-color: var(--giq-ink); }
         .def-btn:active { transform: scale(0.98); }
         .def-btn.primary { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: var(--giq-cyan-txt); }
@@ -11353,7 +11353,37 @@ export function registerEnergyCard(shared) {
               }
               if (_parts.length) thermalAgendaTag = ` · ${_parts.join(' · ')}`;
             } catch (_e) {}
-            const reasonTxt = (r.reason ? String(r.reason) : '') + evAgendaTag + thermalAgendaTag;
+            let applianceAgendaTag = '';
+            try {
+              const _defApps = (this._wsMeta && this._wsMeta.deferrable_appliances && Array.isArray(this._wsMeta.deferrable_appliances.appliances))
+                ? this._wsMeta.deferrable_appliances.appliances
+                : [];
+              const _rowStartMs = Number(r.start_ms || 0);
+              const _slotDurMs = (this._getPlanSlotMinutes(selectedPlan) === 15 ? 15 : 30) * 60000;
+              if (_defApps.length && _rowStartMs > 0) {
+                const _appParts = [];
+                for (const _a of _defApps) {
+                  if (!_a || !_a.scheduled || !_a.best_start_iso || !_a.best_end_iso) continue;
+                  const _aStartMs = Date.parse(_a.best_start_iso);
+                  const _aEndMs = Date.parse(_a.best_end_iso);
+                  if (!Number.isFinite(_aStartMs) || !Number.isFinite(_aEndMs)) continue;
+                  if (_rowStartMs < _aEndMs && (_rowStartMs + _slotDurMs) > _aStartMs) {
+                    const _steps = (_a.profile && Array.isArray(_a.profile.active_steps_15m)) ? _a.profile.active_steps_15m : [];
+                    let _slotKwh = 0;
+                    for (let _j = 0; _j < _steps.length; _j++) {
+                      const _qMs = _aStartMs + (_j * 900000);
+                      if (_qMs >= _rowStartMs && _qMs < (_rowStartMs + _slotDurMs)) {
+                        _slotKwh += Number(_steps[_j] || 0);
+                      }
+                    }
+                    const _progSfx = _a.selected_programme ? ` [${_a.selected_programme}]` : '';
+                    _appParts.push(_slotKwh >= 0.01 ? `${_a.name}${_progSfx} (${_slotKwh.toFixed(2)} kWh)` : `${_a.name}${_progSfx}`);
+                  }
+                }
+                if (_appParts.length) applianceAgendaTag = ` · ${_appParts.join(' · ')}`;
+              }
+            } catch (_e) {}
+            const reasonTxt = (r.reason ? String(r.reason) : '') + evAgendaTag + thermalAgendaTag + applianceAgendaTag;
             const rowKey = `${horizon}_${selectedId}_${r.time}`;
             const isSelected = this._agendaSelectedIdx === rowKey;
             const actTitle = reasonTxt ? ` title="${this._escHtml(reasonTxt)}"` : '';
@@ -11413,6 +11443,14 @@ export function registerEnergyCard(shared) {
       const rowsHtml = defApps.map((a) => {
         const winTxt = a.window_label || ((a.earliest_start === a.latest_finish || (a.earliest_start === '00:00' && a.latest_finish === '23:59')) ? 'Anytime (24h)' : `${a.earliest_start}–${a.latest_finish}`);
         const costTxt = `Est. ${Number(a.est_cost_p || 0).toFixed(0)}p${Number(a.savings_p || 0) > 0 ? ` (saves ~${Number(a.savings_p).toFixed(0)}p)` : ''}`;
+        const liveProgSt = (a.programme_entity && this._hass && this._hass.states) ? this._hass.states[a.programme_entity] : null;
+        const progOpts = (liveProgSt && liveProgSt.attributes && Array.isArray(liveProgSt.attributes.options) && liveProgSt.attributes.options.length)
+          ? liveProgSt.attributes.options
+          : (Array.isArray(a.programme_options) ? a.programme_options : []);
+        const curProg = a.selected_programme || (liveProgSt && !['unknown', 'unavailable', 'none', ''].includes(String(liveProgSt.state || '').toLowerCase()) ? String(liveProgSt.state) : '');
+        const progSelHtml = progOpts.length
+          ? `<select class="def-select" title="Select appliance programme (auto-updates 15m curve)" data-def-prog-slot="${this._escHtml(a.slot_id)}">${progOpts.map((opt) => `<option value="${this._escHtml(opt)}" ${String(opt) === String(curProg) ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>`
+          : '';
         const pillHtml = a.running
           ? `<span class="def-badge running">Running</span>`
           : (a.queued
@@ -11427,7 +11465,7 @@ export function registerEnergyCard(shared) {
             ${a.event_tag ? `<span class="def-badge event">⚡ ${this._escHtml(a.event_tag)}</span>` : ''}
             <span>${this._escHtml(winTxt)} · ${this._escHtml(costTxt)}</span>
           </div>
-          <div class="def-actions">${pillHtml}</div>
+          <div class="def-actions">${progSelHtml}${pillHtml}</div>
         </div>`;
       }).join('');
       return `<div class="def-agenda-strip">
@@ -13208,6 +13246,15 @@ export function registerEnergyCard(shared) {
               <span class="def-bar-lbl">${mLbl}</span>
             </div>`;
           }).join('');
+          const liveProgL = (a.programme_entity && this._hass && this._hass.states) ? this._hass.states[a.programme_entity] : null;
+          const progOptsL = (liveProgL && liveProgL.attributes && Array.isArray(liveProgL.attributes.options) && liveProgL.attributes.options.length)
+            ? liveProgL.attributes.options
+            : (Array.isArray(a.programme_options) ? a.programme_options : []);
+          const curProgL = a.selected_programme || (liveProgL && !['unknown', 'unavailable', 'none', ''].includes(String(liveProgL.state || '').toLowerCase()) ? String(liveProgL.state) : '');
+          const progAttr = curProgL ? ` data-def-prog="${this._escHtml(curProgL)}"` : '';
+          const progSelL = progOptsL.length
+            ? `<select class="def-select" title="Switch programme 15-min curve" data-def-prog-slot="${this._escHtml(a.slot_id)}">${progOptsL.map((opt) => `<option value="${this._escHtml(opt)}" ${String(opt) === String(curProgL) ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>`
+            : '';
           return `<div class="def-card">
             <div class="def-head">
               <div class="def-title-row">
@@ -13216,16 +13263,21 @@ export function registerEnergyCard(shared) {
                 <span class="def-badge">${Number(p.total_kwh || 0).toFixed(2)} kWh · ${(Number(p.duration_min || 0) / 60).toFixed(2)}h</span>
               </div>
               <div class="def-actions">
-                <select class="def-select" data-def-mode-slot="${this._escHtml(a.slot_id)}">
+                ${progSelL}
+                <select class="def-select" data-def-mode-slot="${this._escHtml(a.slot_id)}"${progAttr}>
                   <option value="auto" ${p.profile_mode === 'auto' ? 'selected' : ''}>Auto (Learned)</option>
                   <option value="preset" ${p.profile_mode === 'preset' ? 'selected' : ''}>Preset</option>
                   <option value="custom" ${p.profile_mode === 'custom' ? 'selected' : ''}>Custom</option>
                 </select>
-                ${a.queued
-                  ? `<button type="button" class="def-btn cancel" data-def-cancel="${this._escHtml(a.slot_id)}">Cancel Queue</button>`
-                  : `<button type="button" class="def-btn primary" data-def-queue="${this._escHtml(a.slot_id)}">Queue Next (${this._escHtml(a.best_start_label || '—')})</button>`}
-                <button type="button" class="def-btn" data-def-save-bars="${this._escHtml(a.slot_id)}">Save Curve</button>
-                ${Number(p.learned_cycles || 0) > 0 ? `<button type="button" class="def-btn" data-def-reset="${this._escHtml(a.slot_id)}">Reset Learned</button>` : ''}
+                ${a.running
+                  ? `<span class="def-badge running">Running</span>`
+                  : (a.queued
+                    ? `<button type="button" class="def-btn cancel" data-def-cancel="${this._escHtml(a.slot_id)}">Cancel</button>`
+                    : (a.recurring || a.ready_state === true
+                      ? `<span class="def-badge learned">Auto-Scheduled</span>`
+                      : `<button type="button" class="def-btn primary" data-def-queue="${this._escHtml(a.slot_id)}">Queue (${this._escHtml(a.best_start_label || '—')})</button>`))}
+                <button type="button" class="def-btn" data-def-save-bars="${this._escHtml(a.slot_id)}"${progAttr}>Save</button>
+                ${Number(p.learned_cycles || 0) > 0 ? `<button type="button" class="def-btn" data-def-reset="${this._escHtml(a.slot_id)}"${progAttr}>Reset</button>` : ''}
               </div>
             </div>
             <div class="def-meta">
@@ -13743,11 +13795,23 @@ export function registerEnergyCard(shared) {
           this._render();
         } catch (_) {}
       }));
+      bodyEl.querySelectorAll('[data-def-prog-slot]').forEach((sel) => sel.addEventListener('change', async () => {
+        const sid = sel.dataset.defProgSlot || '';
+        if (!sid || !this._hass) return;
+        try {
+          const payload = { type: 'gridiq/set_deferrable_programme', slot_id: sid, option: sel.value };
+          if (this._wsMeta && this._wsMeta.entry_id) payload.entry_id = this._wsMeta.entry_id;
+          const res = await this._hass.callWS(payload);
+          if (res && res.payload && this._wsMeta) this._wsMeta.deferrable_appliances = res.payload;
+          this._render();
+        } catch (_) {}
+      }));
       bodyEl.querySelectorAll('[data-def-mode-slot]').forEach((sel) => sel.addEventListener('change', async () => {
         const sid = sel.dataset.defModeSlot || '';
         if (!sid || !this._hass) return;
         try {
           const payload = { type: 'gridiq/save_deferrable_profile', slot_id: sid, profile_mode: sel.value };
+          if (sel.dataset.defProg) payload.programme = sel.dataset.defProg;
           if (this._wsMeta && this._wsMeta.entry_id) payload.entry_id = this._wsMeta.entry_id;
           const res = await this._hass.callWS(payload);
           if (res && res.payload && this._wsMeta) this._wsMeta.deferrable_appliances = res.payload;
@@ -13762,6 +13826,7 @@ export function registerEnergyCard(shared) {
         if (!vals.length) return;
         try {
           const payload = { type: 'gridiq/save_deferrable_profile', slot_id: sid, profile_mode: 'custom', custom_steps_15m: vals };
+          if (btn.dataset.defProg) payload.programme = btn.dataset.defProg;
           if (this._wsMeta && this._wsMeta.entry_id) payload.entry_id = this._wsMeta.entry_id;
           const res = await this._hass.callWS(payload);
           if (res && res.payload && this._wsMeta) this._wsMeta.deferrable_appliances = res.payload;
@@ -13773,6 +13838,7 @@ export function registerEnergyCard(shared) {
         if (!sid || !this._hass) return;
         try {
           const payload = { type: 'gridiq/reset_deferrable_profile', slot_id: sid };
+          if (btn.dataset.defProg) payload.programme = btn.dataset.defProg;
           if (this._wsMeta && this._wsMeta.entry_id) payload.entry_id = this._wsMeta.entry_id;
           const res = await this._hass.callWS(payload);
           if (res && res.payload && this._wsMeta) this._wsMeta.deferrable_appliances = res.payload;

@@ -635,8 +635,19 @@ async def async_evaluate_health_alerts(
     f_off = _check_inverter_offline(coordinator, state, now_local)
     if state.get("offline_since_iso") != prev_offline:
         dirty = True
+    from ..repairs import ISSUE_INVERTER_OFFLINE, clear_repair_issue, raise_repair_issue
+
     if f_off:
         current_faults[f_off["episode_id"]] = f_off
+        raise_repair_issue(
+            coordinator.hass,
+            ISSUE_INVERTER_OFFLINE,
+            translation_key=ISSUE_INVERTER_OFFLINE,
+            severity="error",
+            translation_placeholders={"detail": str(f_off.get("detail") or "Core inverter sensors unavailable")},
+        )
+    else:
+        clear_repair_issue(coordinator.hass, ISSUE_INVERTER_OFFLINE)
 
     f_ov = _check_overnight_miss(
         coordinator, state, now_local, inverter_offline=bool(f_off)

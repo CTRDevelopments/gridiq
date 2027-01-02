@@ -678,6 +678,50 @@ def _install_ha_stubs_if_needed() -> None:
     svc_mod.async_register_admin_service = lambda *a, **kw: None
     sys.modules["homeassistant.helpers.service"] = svc_mod
 
+    ir_mod = types.ModuleType("homeassistant.helpers.issue_registry")
+
+    class IssueSeverity:
+        WARNING = "warning"
+        ERROR = "error"
+        CRITICAL = "critical"
+
+    def _async_create_issue(
+        hass: Any,
+        domain: str,
+        issue_id: str,
+        *,
+        is_fixable: bool = False,
+        is_persistent: bool = False,
+        severity: str = "warning",
+        translation_key: str = "",
+        translation_placeholders: dict[str, str] | None = None,
+        **_kwargs: Any,
+    ) -> None:
+        reg = getattr(hass, "_repair_issues", None)
+        if reg is None:
+            reg = {}
+            hass._repair_issues = reg
+        reg[(domain, issue_id)] = {
+            "domain": domain,
+            "issue_id": issue_id,
+            "is_fixable": is_fixable,
+            "is_persistent": is_persistent,
+            "severity": severity,
+            "translation_key": translation_key,
+            "translation_placeholders": dict(translation_placeholders or {}),
+        }
+
+    def _async_delete_issue(hass: Any, domain: str, issue_id: str) -> None:
+        reg = getattr(hass, "_repair_issues", None)
+        if isinstance(reg, dict):
+            reg.pop((domain, issue_id), None)
+
+    ir_mod.IssueSeverity = IssueSeverity
+    ir_mod.async_create_issue = _async_create_issue
+    ir_mod.async_delete_issue = _async_delete_issue
+    sys.modules["homeassistant.helpers.issue_registry"] = ir_mod
+    helpers_mod.issue_registry = ir_mod
+
 
 _install_ha_stubs_if_needed()
 

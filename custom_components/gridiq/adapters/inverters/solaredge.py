@@ -493,17 +493,27 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
         return True
 
     async def _async_refresh_timeout(
-        self, hass: HomeAssistant, config: dict[str, Any], actions: list[str]
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        actions: list[str],
+        *,
+        failsafe_minutes: int | None = None,
     ) -> bool:
-        """Refresh SolarEdge storage_command_timeout to 3600s (1h fail-safe keepalive)."""
+        """Refresh SolarEdge storage_command_timeout (default 3600s or configured failsafe_minutes)."""
         to_eid = str(config.get(CONF_SE_COMMAND_TIMEOUT_ENTITY) or "").strip()
         if not to_eid:
             return False
+        target_sec = (
+            max(1800, min(7200, int(failsafe_minutes) * 60))
+            if (failsafe_minutes is not None and int(failsafe_minutes) >= 30)
+            else int(DEFAULT_SE_COMMAND_TIMEOUT_SEC)
+        )
         ok, changed = await self._async_set_number(
-            hass, to_eid, float(DEFAULT_SE_COMMAND_TIMEOUT_SEC), tolerance=120.0
+            hass, to_eid, float(target_sec), tolerance=120.0
         )
         if ok and changed:
-            actions.append(f"timeout={DEFAULT_SE_COMMAND_TIMEOUT_SEC}s")
+            actions.append(f"timeout={target_sec}s")
         return ok
 
     def _convert_kw_to_entity_units(
@@ -641,7 +651,7 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
                     actions.append(f"backup_reserve={int(round(clamped))}%")
                 any_ok = any_ok or ok
             if intent.intent == InverterIntentType.SELF_USE:
-                await self._async_refresh_timeout(hass, config, actions)
+                await self._async_refresh_timeout(hass, config, actions, failsafe_minutes=intent.failsafe_minutes)
             return DispatchOutcome(
                 applied=any_ok,
                 reason_code="solaredge_self_use" if any_ok else "solaredge_write_failed",
@@ -662,7 +672,7 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.HOLD_BATTERY:
-            await self._async_refresh_timeout(hass, config, actions)
+            await self._async_refresh_timeout(hass, config, actions, failsafe_minutes=intent.failsafe_minutes)
             if mode_eid:
                 opt = self.resolve_mode_option(hass, mode_eid, InverterIntentType.HOLD_BATTERY)
                 if opt:
@@ -684,7 +694,7 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
 
         if intent.intent == InverterIntentType.FORCE_CHARGE:
             target_kw = self.resolve_force_charge_kw(hass, config, intent)
-            await self._async_refresh_timeout(hass, config, actions)
+            await self._async_refresh_timeout(hass, config, actions, failsafe_minutes=intent.failsafe_minutes)
             if chg_eid:
                 val = self._convert_kw_to_entity_units(hass, chg_eid, target_kw)
                 ok, _ = await self._async_set_number(hass, chg_eid, val, tolerance=50.0)
@@ -707,7 +717,7 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
 
         if intent.intent == InverterIntentType.FORCE_EXPORT:
             target_kw = self.resolve_force_export_kw(hass, config, intent)
-            await self._async_refresh_timeout(hass, config, actions)
+            await self._async_refresh_timeout(hass, config, actions, failsafe_minutes=intent.failsafe_minutes)
             if min_soc_eid and intent.target_soc_pct is not None:
                 clamped = max(0.0, min(95.0, float(intent.target_soc_pct)))
                 ok, changed = await self._async_set_number(

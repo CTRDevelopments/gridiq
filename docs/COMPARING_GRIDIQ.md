@@ -2,7 +2,7 @@
 
 > **Docs Navigation:** [Overview](../README.md) · [Quick-Start Guide](QUICK_START.md) · **Comparing GridIQ (this page)** · [Migrating to GridIQ](MIGRATING_TO_GRIDIQ.md) · [Full User Guide](USER_GUIDE.md) · [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md)
 
-Every home energy optimization tool makes real engineering trade-offs. Below is an honest side-by-side matrix of what **GridIQ (`v0.9.0-beta.12`)** does today — including areas where **Predbat**, **EMHASS**, or **evcc** currently have capabilities GridIQ has not yet built.
+Every home energy optimization tool makes real engineering trade-offs. Below is an honest side-by-side matrix of what **GridIQ (`v0.9.0-beta.13`)** does today — including areas where **Predbat**, **EMHASS**, or **evcc** currently have capabilities GridIQ has not yet built.
 
 ---
 
@@ -26,7 +26,7 @@ Every home energy optimization tool makes real engineering trade-offs. Below is 
 | **Forward-Scheduled Flexible Appliances (Dishwasher / Dryer)** | ✅ Up to 4 appliances, 15-min presets + passive Shelly cycle learning, per-machine windows, 4 control/notify modes & interactive curve editor | ✅ Flexible load time-window scheduling | ✅ Full deferrable load MILP scheduling | ⚠️ Smart switch sockets |
 | **Built-In Natural-Language Plan Explainer (HA Assist)** | ✅ Zero-LLM chips + local/cloud HA Conversation Agent | ✅ Native Chat page + MCP server | ❌ Not built-in | ❌ Not built-in |
 | **PV Clipping Loss Plot & Battery CO₂ / Autarky Provenance** | ❌ *Planned* *(solar damping + clipping dump exist; chart/CO₂ provenance pending)* | ✅ Plots PV forecast after clipping | ⚠️ Self-discharge & CO₂ cost optional | ✅ True solar share / Autarky + CO₂ intensity |
-| **Hardware-Level Expiring Hold Timers (HA-Crash Failsafe)** | ⚠️ Safe Stop/Unload restore + 3-way readback *(expiring timers on supported inverters planned)* | ✅ 15-min auto-expiring holds on Sigenergy Cloud | ❌ Not applicable | ⚠️ Device-dependent |
+| **Hardware-Level Expiring Hold Timers (HA-Crash Failsafe)** | ✅ Opt-in bounded 45–90 min hardware expiry (SolarEdge, SolaX, GivEnergy, LuxPower/EG4, FoxESS) + verified Stop/Unload restore & native HA Repairs | ✅ 15-min auto-expiring holds on Sigenergy Cloud | ❌ Not applicable | ⚠️ Device-dependent |
 
 ---
 
@@ -35,6 +35,6 @@ Every home energy optimization tool makes real engineering trade-offs. Below is 
 * **Time-Step Resolution & Update Schedule:** Predbat simulates at 5-minute steps with a C++ heuristic search kernel; GridIQ solves an exact backwards-induction Dynamic Programming (DP) policy at **30-minute** (UK) or **15-minute** (EU) billing settlement resolution (lightweight enough to run smoothly on a Raspberry Pi). Live execution runs much faster than the planning slots: a **clock-aligned 5-minute dispatch tick** (`:00:05`, `:05:05`, …) adjusts inverter charge/export rates, Smart Loads, billing, and battery/appliance learning; a **30-second EV loop** modulates wallbox amps; a **10-minute Flexibility/Axle poll** catches short-notice VPP events; a **15-minute MPC loop** tunes heat pumps; and **sub-second event listeners** handle grid outages, `PhaseAssist` main-fuse overloads, EV plug events, Miele/Home Connect ready triggers, and rate arrivals.
 * **Local-First Hardware Coverage:** GridIQ covers **25 inverter & battery adapters** through local Home Assistant integrations (Modbus/GX/LAN/MQTT), **13 EV wallbox adapters**, **12 EV vehicle brand adapters**, and **20 audited heat pump profiles**. See the [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md) for per-brand setup details.
 * **Zero-YAML & Hardware Safety:** Every setup step, dual-battery pairing, dual-wallbox layout, and safety commissioning check lives inside native Home Assistant UI flows — backed by Shadow Mode paper-trading, 3-way user-edit reconciliation, and clean Stop/Unload baseline restore.
-* **Active Roadmap Priorities:** PV clipping / solar-provenance charts, and expiring hardware hold timers on supported inverters.
+* **Active Roadmap Priorities:** PV clipping / solar-provenance charts, universal Storm Watch outage reserves, and calendar-driven EV trip targets.
 
 Ready to trial GridIQ safely alongside your existing setup? Continue to the **[Migrating to GridIQ Guide](MIGRATING_TO_GRIDIQ.md)**.

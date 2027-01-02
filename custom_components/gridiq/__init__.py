@@ -2385,6 +2385,7 @@ async def _ws_cancel_deferrable_appliance(
         vol.Required("slot_id"): str,
         vol.Optional("profile_mode"): str,
         vol.Optional("custom_steps_15m"): [vol.Coerce(float)],
+        vol.Optional("programme"): str,
     }
 )
 @websocket_api.async_response
@@ -2404,6 +2405,7 @@ async def _ws_save_deferrable_profile(
         str(msg["slot_id"]),
         profile_mode=msg.get("profile_mode"),
         custom_steps_15m=msg.get("custom_steps_15m"),
+        programme=msg.get("programme"),
     )
     coordinator.async_set_updated_data(coordinator.data)
     connection.send_result(msg["id"], res)
@@ -2414,6 +2416,7 @@ async def _ws_save_deferrable_profile(
         vol.Required("type"): "gridiq/reset_deferrable_profile",
         vol.Optional("entry_id"): str,
         vol.Required("slot_id"): str,
+        vol.Optional("programme"): str,
     }
 )
 @websocket_api.async_response
@@ -2433,6 +2436,34 @@ async def _ws_reset_deferrable_profile(
         str(msg["slot_id"]),
         profile_mode="auto",
         reset_learned=True,
+        programme=msg.get("programme"),
+    )
+    coordinator.async_set_updated_data(coordinator.data)
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/set_deferrable_programme",
+        vol.Optional("entry_id"): str,
+        vol.Required("slot_id"): str,
+        vol.Required("option"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_set_deferrable_programme(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Select programme on a brand-neutral select/input_select entity and update its 15-min curve."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    from .engines.deferrable_loads import async_set_deferrable_programme
+
+    res = await async_set_deferrable_programme(
+        coordinator, str(msg["slot_id"]), str(msg["option"])
     )
     coordinator.async_set_updated_data(coordinator.data)
     connection.send_result(msg["id"], res)
@@ -2673,6 +2704,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/cancel_deferrable_appliance", _ws_cancel_deferrable_appliance),
         ("gridiq/save_deferrable_profile", _ws_save_deferrable_profile),
         ("gridiq/reset_deferrable_profile", _ws_reset_deferrable_profile),
+        ("gridiq/set_deferrable_programme", _ws_set_deferrable_programme),
         ("gridiq/log_gen_service", _ws_log_gen_service),
         ("gridiq/get_plan_explainer_info", _ws_get_plan_explainer_info),
         ("gridiq/ask_plan_explainer", _ws_ask_plan_explainer),

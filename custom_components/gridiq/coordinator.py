@@ -2182,7 +2182,17 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_handle_deferrable_ready_change(self, new_state_low: str) -> None:
         try:
             await self.async_run_tariff_simulation()
-            if new_state_low in ("on", "true", "ready", "enabled"):
+            if new_state_low in (
+                "on",
+                "true",
+                "ready",
+                "enabled",
+                "programmed",
+                "programmed_waiting_to_start",
+                "waiting_to_start",
+                "delayed",
+                "delayed_start",
+            ):
                 from .engines.deferrable_loads import async_execute_deferrable_appliances
                 from .engines.load_forecaster import get_shadow_mode_status
 
@@ -2905,12 +2915,22 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("solcast_solar.update_forecasts service not available; skipping poll")
             return
 
+        from .repairs import ISSUE_SOLCAST_POLL_FAILED, clear_repair_issue, raise_repair_issue
+
         try:
             await self.hass.services.async_call(
                 "solcast_solar", "update_forecasts", {}, blocking=True
             )
+            clear_repair_issue(self.hass, ISSUE_SOLCAST_POLL_FAILED)
             _LOGGER.debug("GridIQ polled solcast_solar.update_forecasts (%s)", poll_mode)
         except Exception as err:
+            raise_repair_issue(
+                self.hass,
+                ISSUE_SOLCAST_POLL_FAILED,
+                translation_key=ISSUE_SOLCAST_POLL_FAILED,
+                severity="warning",
+                translation_placeholders={"error": str(err)[:180]},
+            )
             _LOGGER.warning("Failed to poll Solcast forecasts: %s", err)
 
     async def async_update_billing(self, settle_previous_rates: bool = False) -> None:

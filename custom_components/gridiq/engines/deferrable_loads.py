@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
 import time
@@ -24,6 +25,7 @@ from ..const import (
     CONF_DEF_APP1_POWER_ENTITY,
     CONF_DEF_APP1_POWER_KW,
     CONF_DEF_APP1_PRESET,
+    CONF_DEF_APP1_PROGRAMME_ENTITY,
     CONF_DEF_APP1_READY_ENTITY,
     CONF_DEF_APP1_RECURRING,
     CONF_DEF_APP2_CONTROL_ENTITY,
@@ -39,6 +41,7 @@ from ..const import (
     CONF_DEF_APP2_POWER_ENTITY,
     CONF_DEF_APP2_POWER_KW,
     CONF_DEF_APP2_PRESET,
+    CONF_DEF_APP2_PROGRAMME_ENTITY,
     CONF_DEF_APP2_READY_ENTITY,
     CONF_DEF_APP2_RECURRING,
     CONF_DEF_APP3_CONTROL_ENTITY,
@@ -54,6 +57,7 @@ from ..const import (
     CONF_DEF_APP3_POWER_ENTITY,
     CONF_DEF_APP3_POWER_KW,
     CONF_DEF_APP3_PRESET,
+    CONF_DEF_APP3_PROGRAMME_ENTITY,
     CONF_DEF_APP3_READY_ENTITY,
     CONF_DEF_APP3_RECURRING,
     CONF_DEF_APP4_CONTROL_ENTITY,
@@ -69,6 +73,7 @@ from ..const import (
     CONF_DEF_APP4_POWER_ENTITY,
     CONF_DEF_APP4_POWER_KW,
     CONF_DEF_APP4_PRESET,
+    CONF_DEF_APP4_PROGRAMME_ENTITY,
     CONF_DEF_APP4_READY_ENTITY,
     CONF_DEF_APP4_RECURRING,
     DEF_MODE_BUTTON_SCRIPT,
@@ -168,28 +173,28 @@ _LEARN_EWMA_ALPHA = 0.35
 _SLOT_KEY_SPECS = (
     (
         "app1", 1, CONF_DEF_APP1_NAME, CONF_DEF_APP1_PRESET, CONF_DEF_APP1_MODE,
-        CONF_DEF_APP1_CONTROL_ENTITY, CONF_DEF_APP1_READY_ENTITY, CONF_DEF_APP1_POWER_ENTITY,
+        CONF_DEF_APP1_CONTROL_ENTITY, CONF_DEF_APP1_READY_ENTITY, CONF_DEF_APP1_PROGRAMME_ENTITY, CONF_DEF_APP1_POWER_ENTITY,
         CONF_DEF_APP1_POWER_KW, CONF_DEF_APP1_DURATION_HRS, CONF_DEF_APP1_EARLIEST_START,
         CONF_DEF_APP1_LATEST_FINISH, CONF_DEF_APP1_PHASE, CONF_DEF_APP1_RECURRING,
         CONF_DEF_APP1_NOTIFY_ON_QUEUE, CONF_DEF_APP1_NOTIFY_ON_START, CONF_DEF_APP1_NOTIFY_ON_SHIFT,
     ),
     (
         "app2", 2, CONF_DEF_APP2_NAME, CONF_DEF_APP2_PRESET, CONF_DEF_APP2_MODE,
-        CONF_DEF_APP2_CONTROL_ENTITY, CONF_DEF_APP2_READY_ENTITY, CONF_DEF_APP2_POWER_ENTITY,
+        CONF_DEF_APP2_CONTROL_ENTITY, CONF_DEF_APP2_READY_ENTITY, CONF_DEF_APP2_PROGRAMME_ENTITY, CONF_DEF_APP2_POWER_ENTITY,
         CONF_DEF_APP2_POWER_KW, CONF_DEF_APP2_DURATION_HRS, CONF_DEF_APP2_EARLIEST_START,
         CONF_DEF_APP2_LATEST_FINISH, CONF_DEF_APP2_PHASE, CONF_DEF_APP2_RECURRING,
         CONF_DEF_APP2_NOTIFY_ON_QUEUE, CONF_DEF_APP2_NOTIFY_ON_START, CONF_DEF_APP2_NOTIFY_ON_SHIFT,
     ),
     (
         "app3", 3, CONF_DEF_APP3_NAME, CONF_DEF_APP3_PRESET, CONF_DEF_APP3_MODE,
-        CONF_DEF_APP3_CONTROL_ENTITY, CONF_DEF_APP3_READY_ENTITY, CONF_DEF_APP3_POWER_ENTITY,
+        CONF_DEF_APP3_CONTROL_ENTITY, CONF_DEF_APP3_READY_ENTITY, CONF_DEF_APP3_PROGRAMME_ENTITY, CONF_DEF_APP3_POWER_ENTITY,
         CONF_DEF_APP3_POWER_KW, CONF_DEF_APP3_DURATION_HRS, CONF_DEF_APP3_EARLIEST_START,
         CONF_DEF_APP3_LATEST_FINISH, CONF_DEF_APP3_PHASE, CONF_DEF_APP3_RECURRING,
         CONF_DEF_APP3_NOTIFY_ON_QUEUE, CONF_DEF_APP3_NOTIFY_ON_START, CONF_DEF_APP3_NOTIFY_ON_SHIFT,
     ),
     (
         "app4", 4, CONF_DEF_APP4_NAME, CONF_DEF_APP4_PRESET, CONF_DEF_APP4_MODE,
-        CONF_DEF_APP4_CONTROL_ENTITY, CONF_DEF_APP4_READY_ENTITY, CONF_DEF_APP4_POWER_ENTITY,
+        CONF_DEF_APP4_CONTROL_ENTITY, CONF_DEF_APP4_READY_ENTITY, CONF_DEF_APP4_PROGRAMME_ENTITY, CONF_DEF_APP4_POWER_ENTITY,
         CONF_DEF_APP4_POWER_KW, CONF_DEF_APP4_DURATION_HRS, CONF_DEF_APP4_EARLIEST_START,
         CONF_DEF_APP4_LATEST_FINISH, CONF_DEF_APP4_PHASE, CONF_DEF_APP4_RECURRING,
         CONF_DEF_APP4_NOTIFY_ON_QUEUE, CONF_DEF_APP4_NOTIFY_ON_START, CONF_DEF_APP4_NOTIFY_ON_SHIFT,
@@ -208,6 +213,7 @@ class DeferrableApplianceConfig:
     mode: str
     control_entity: str | None
     ready_entity: str | None
+    programme_entity: str | None
     power_entity: str | None
     custom_power_kw: float
     custom_duration_hrs: float
@@ -229,7 +235,7 @@ def get_configured_deferrable_appliances(config: dict[str, Any]) -> list[Deferra
     """Extract 0–4 configured forward-scheduled deferrable appliances from ConfigEntry."""
     out: list[DeferrableApplianceConfig] = []
     for (
-        sid, num, k_name, k_pre, k_mode, k_ctrl, k_rdy, k_pwr_e,
+        sid, num, k_name, k_pre, k_mode, k_ctrl, k_rdy, k_prog, k_pwr_e,
         k_kw, k_dur, k_es, k_lf, k_ph, k_rec, k_nq, k_ns, k_nsh,
     ) in _SLOT_KEY_SPECS:
         raw_name = str(config.get(k_name) or "").strip()
@@ -266,6 +272,7 @@ def get_configured_deferrable_appliances(config: dict[str, Any]) -> list[Deferra
                 mode=mode,
                 control_entity=raw_ctrl,
                 ready_entity=str(config.get(k_rdy) or "").strip() or None,
+                programme_entity=str(config.get(k_prog) or "").strip() or None,
                 power_entity=raw_pwr_e,
                 custom_power_kw=round(p_kw, 2),
                 custom_duration_hrs=round(dur_h, 2),
@@ -308,7 +315,43 @@ def _ensure_def_storage(coordinator: GridIQCoordinator) -> dict[str, Any]:
     return root
 
 
-def _preset_steps_15m(app: DeferrableApplianceConfig) -> list[float]:
+def _normalize_programme_key(programme: str | None) -> str:
+    txt = str(programme or "").strip().lower()
+    if txt in ("", "unknown", "unavailable", "none", "default"):
+        return ""
+    return " ".join(txt.split())
+
+
+def _preset_steps_15m(
+    app: DeferrableApplianceConfig, programme: str | None = None
+) -> list[float]:
+    """Return 15-min kWh preset curve, adapting smartly when a specific programme name is active."""
+    prog_low = _normalize_programme_key(programme)
+    if prog_low and app.preset in DEFERRABLE_PRESETS:
+        if app.preset.startswith("washer_"):
+            if any(k in prog_low for k in ("express", "quick", "rapid", "short", "15", "20", "super")):
+                return [0.24, 0.08]  # 30m quick wash (~0.32 kWh)
+            if any(k in prog_low for k in ("eco", "40-60", "40–60")):
+                return [0.04, 0.24, 0.08, 0.04, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.04, 0.04]  # 3h Eco (~0.66 kWh)
+            if any(k in prog_low for k in ("60", "90", "95", "boil", "hygiene", "allergo", "intensive", "sanit", "drum clean")):
+                return [round(float(v), 4) for v in DEFERRABLE_PRESETS["washer_60"]["steps_15m"]]
+            if any(k in prog_low for k in ("delicate", "wool", "silk", "cold", "hand", "sport", "shirt", "dark", "denim", "jeans", "rinse", "spin", "drain")):
+                if any(k in prog_low for k in ("spin", "drain", "rinse")):
+                    return [0.06]  # 15m spin/rinse only (~0.06 kWh)
+                return [0.04, 0.16, 0.06, 0.05]  # 1h gentle/low-temp (~0.31 kWh)
+        elif app.preset.startswith("dishwasher_"):
+            if any(k in prog_low for k in ("quick", "express", "short", "rapid", "fast", "45")):
+                return [round(float(v), 4) for v in DEFERRABLE_PRESETS["dishwasher_quick"]["steps_15m"]]
+            if "eco" in prog_low:
+                return [round(float(v), 4) for v in DEFERRABLE_PRESETS["dishwasher_eco"]["steps_15m"]]
+            if any(k in prog_low for k in ("intensive", "70", "75", "65", "pots", "hygiene", "normal", "auto")):
+                return [round(float(v), 4) for v in DEFERRABLE_PRESETS["dishwasher_standard"]["steps_15m"]]
+        elif app.preset.startswith("dryer_"):
+            if any(k in prog_low for k in ("express", "quick", "short", "warm air", "refresh")):
+                return [0.16, 0.18, 0.12]  # 45m quick dry (~0.46 kWh)
+            if any(k in prog_low for k in ("delicate", "gentle", "wool", "silk", "eco")):
+                return [round(float(v), 4) for v in DEFERRABLE_PRESETS["dryer_heatpump"]["steps_15m"]]
+
     if app.preset == "custom" or app.preset not in DEFERRABLE_PRESETS:
         n_steps = max(1, min(48, int(round(app.custom_duration_hrs * 4.0))))
         per_step = round(app.custom_power_kw * 0.25, 4)
@@ -317,18 +360,37 @@ def _preset_steps_15m(app: DeferrableApplianceConfig) -> list[float]:
 
 
 def resolve_appliance_profile_15m(
-    coordinator: GridIQCoordinator, app: DeferrableApplianceConfig
+    coordinator: GridIQCoordinator,
+    app: DeferrableApplianceConfig,
+    *,
+    programme: str | None = None,
 ) -> dict[str, Any]:
-    """Return active 15-min kWh curve, preset curve, learned curve, mode, and metadata."""
+    """Return active 15-min kWh curve (per-programme when mapped), preset, learned curve, mode & metadata."""
     store = _ensure_def_storage(coordinator)
-    p_rec = store["profiles"].get(app.slot_id)
-    if not isinstance(p_rec, dict):
-        p_rec = {}
-    preset_steps = _preset_steps_15m(app)
-    learned_steps = [round(max(0.0, float(v)), 4) for v in (p_rec.get("learned_steps_15m") or [])]
-    custom_steps = [round(max(0.0, float(v)), 4) for v in (p_rec.get("custom_steps_15m") or [])]
-    learned_cycles = int(p_rec.get("learned_cycles") or 0)
-    prof_mode = str(p_rec.get("profile_mode") or DEF_PROFILE_MODE_AUTO).strip().lower()
+    p_root = store["profiles"].get(app.slot_id)
+    if not isinstance(p_root, dict):
+        p_root = {}
+
+    prog_key = _normalize_programme_key(programme)
+    by_prog = p_root.get("by_programme") if isinstance(p_root.get("by_programme"), dict) else {}
+    p_prog = by_prog.get(prog_key) if (prog_key and isinstance(by_prog.get(prog_key), dict)) else {}
+
+    preset_steps = _preset_steps_15m(app, programme=programme)
+
+    # Per-programme learned/custom curves take priority when a programme is active;
+    # fall back to slot-level learned/custom only when no programme is active (so switching
+    # from Cottons -> Express 20 never drags Cottons' curve onto Express 20!).
+    if prog_key:
+        learned_steps = [round(max(0.0, float(v)), 4) for v in (p_prog.get("learned_steps_15m") or [])]
+        custom_steps = [round(max(0.0, float(v)), 4) for v in (p_prog.get("custom_steps_15m") or [])]
+        learned_cycles = int(p_prog.get("learned_cycles") or 0)
+        prof_mode = str(p_prog.get("profile_mode") or p_root.get("profile_mode") or DEF_PROFILE_MODE_AUTO).strip().lower()
+    else:
+        learned_steps = [round(max(0.0, float(v)), 4) for v in (p_root.get("learned_steps_15m") or [])]
+        custom_steps = [round(max(0.0, float(v)), 4) for v in (p_root.get("custom_steps_15m") or [])]
+        learned_cycles = int(p_root.get("learned_cycles") or 0)
+        prof_mode = str(p_root.get("profile_mode") or DEF_PROFILE_MODE_AUTO).strip().lower()
+
     if prof_mode not in (DEF_PROFILE_MODE_AUTO, DEF_PROFILE_MODE_PRESET, DEF_PROFILE_MODE_CUSTOM):
         prof_mode = DEF_PROFILE_MODE_AUTO
 
@@ -346,6 +408,7 @@ def resolve_appliance_profile_15m(
     peak_kw = round(max(active_steps) * 4.0, 2) if active_steps else 0.0
     return {
         "slot_id": app.slot_id,
+        "programme": str(programme or "").strip() or None,
         "profile_mode": prof_mode,
         "active_source": active_source,
         "active_steps_15m": active_steps,
@@ -378,6 +441,26 @@ def _read_power_w(coordinator: GridIQCoordinator, entity_id: str | None) -> floa
     return max(0.0, val)
 
 
+def _read_programme_select(
+    coordinator: GridIQCoordinator, entity_id: str | None
+) -> tuple[str | None, list[str]]:
+    """Read current option and available options list from any HA select/input_select programme entity."""
+    if not entity_id:
+        return None, []
+    st = coordinator.hass.states.get(str(entity_id))
+    if st is None:
+        return None, []
+    attrs = st.attributes or {}
+    raw_opts = attrs.get("options")
+    opts = [str(o) for o in raw_opts if o is not None] if isinstance(raw_opts, (list, tuple)) else []
+    cur = str(st.state).strip()
+    if cur.lower() in ("", "unknown", "unavailable", "none"):
+        cur_val = None
+    else:
+        cur_val = cur
+    return cur_val, opts
+
+
 def _is_ready_sensor_on(coordinator: GridIQCoordinator, entity_id: str | None) -> bool | None:
     if not entity_id:
         return None
@@ -385,9 +468,32 @@ def _is_ready_sensor_on(coordinator: GridIQCoordinator, entity_id: str | None) -
     if st is None:
         return None
     low = str(st.state).strip().lower()
-    if low in ("on", "true", "ready", "enabled"):
+    if low in (
+        "on",
+        "true",
+        "ready",
+        "enabled",
+        "programmed",
+        "programmed_waiting_to_start",
+        "waiting_to_start",
+        "delayed",
+        "delayed_start",
+    ):
         return True
-    if low in ("off", "false", "not_ready", "disabled"):
+    if low in (
+        "off",
+        "false",
+        "not_ready",
+        "disabled",
+        "idle",
+        "standby",
+        "finished",
+        "end_programmed",
+        "running",
+        "in_use",
+        "in use",
+        "not_connected",
+    ):
         return False
     return None
 
@@ -417,12 +523,16 @@ def update_deferrable_appliance_learner(
         run = active_map.get(app.slot_id)
         if not isinstance(run, dict):
             if pwr_w >= _CYCLE_START_W:
+                live_p, _ = _read_programme_select(coordinator, app.programme_entity)
+                q_slot = store["queue"].get(app.slot_id)
+                q_prog = str(q_slot.get("selected_programme") or "").strip() if isinstance(q_slot, dict) else ""
                 active_map[app.slot_id] = {
                     "started_ts": now_ts,
                     "last_ts": now_ts,
                     "last_w": pwr_w,
                     "idle_since_ts": None,
                     "bins_kwh": {},
+                    "programme": live_p or q_prog or "",
                 }
             continue
 
@@ -454,23 +564,31 @@ def update_deferrable_appliance_learner(
                         raw_curve.pop()
                     tot_kwh = sum(raw_curve)
                     if tot_kwh >= 0.10 and 1 <= len(raw_curve) <= 48:
+                        def _blend_into(target_rec: dict[str, Any]) -> None:
+                            prev = [float(v) for v in (target_rec.get("learned_steps_15m") or [])]
+                            prev_n = int(target_rec.get("learned_cycles") or 0)
+                            if prev and prev_n >= 1:
+                                target_len = max(len(prev), len(raw_curve))
+                                blended: list[float] = []
+                                for i in range(target_len):
+                                    old_v = prev[i] if i < len(prev) else 0.0
+                                    new_v = raw_curve[i] if i < len(raw_curve) else 0.0
+                                    blended.append(round((1.0 - _LEARN_EWMA_ALPHA) * old_v + _LEARN_EWMA_ALPHA * new_v, 4))
+                                while len(blended) > 1 and blended[-1] < 0.005:
+                                    blended.pop()
+                                target_rec["learned_steps_15m"] = blended
+                            else:
+                                target_rec["learned_steps_15m"] = list(raw_curve)
+                            target_rec["learned_cycles"] = prev_n + 1
+                            target_rec["last_learned_iso"] = now_dt.isoformat()
+
                         p_rec = profiles.setdefault(app.slot_id, {})
-                        prev = [float(v) for v in (p_rec.get("learned_steps_15m") or [])]
-                        prev_n = int(p_rec.get("learned_cycles") or 0)
-                        if prev and prev_n >= 1:
-                            target_len = max(len(prev), len(raw_curve))
-                            blended: list[float] = []
-                            for i in range(target_len):
-                                old_v = prev[i] if i < len(prev) else 0.0
-                                new_v = raw_curve[i] if i < len(raw_curve) else 0.0
-                                blended.append(round((1.0 - _LEARN_EWMA_ALPHA) * old_v + _LEARN_EWMA_ALPHA * new_v, 4))
-                            while len(blended) > 1 and blended[-1] < 0.005:
-                                blended.pop()
-                            p_rec["learned_steps_15m"] = blended
-                        else:
-                            p_rec["learned_steps_15m"] = raw_curve
-                        p_rec["learned_cycles"] = prev_n + 1
-                        p_rec["last_learned_iso"] = now_dt.isoformat()
+                        _blend_into(p_rec)
+                        run_prog_key = _normalize_programme_key(run.get("programme"))
+                        if run_prog_key:
+                            prog_map = p_rec.setdefault("by_programme", {})
+                            prog_rec = prog_map.setdefault(run_prog_key, {})
+                            _blend_into(prog_rec)
                         dirty = True
                 active_map.pop(app.slot_id, None)
         else:
@@ -645,12 +763,14 @@ def schedule_deferrable_appliances(
     queued_count = 0
 
     for app in apps:
-        prof = resolve_appliance_profile_15m(coordinator, app)
-        steps = prof["active_steps_15m"]
-        n_steps = len(steps)
         q_rec = queue_map.get(app.slot_id)
         if not isinstance(q_rec, dict):
             q_rec = {}
+        live_prog, prog_opts = _read_programme_select(coordinator, app.programme_entity)
+        selected_prog = str(q_rec.get("selected_programme") or "").strip() or live_prog
+        prof = resolve_appliance_profile_15m(coordinator, app, programme=selected_prog)
+        steps = prof["active_steps_15m"]
+        n_steps = len(steps)
         is_manual_queued = bool(q_rec.get("queued", False))
         ready_state = _is_ready_sensor_on(coordinator, app.ready_entity)
         live_w = _read_power_w(coordinator, app.power_entity)
@@ -809,6 +929,9 @@ def schedule_deferrable_appliances(
                 "control_entity": app.control_entity,
                 "ready_entity": app.ready_entity,
                 "ready_state": ready_state,
+                "programme_entity": app.programme_entity,
+                "programme_options": prog_opts,
+                "selected_programme": selected_prog,
                 "power_entity": app.power_entity,
                 "live_power_w": round(live_w, 0) if live_w is not None else None,
                 "phase": app.phase,
@@ -980,6 +1103,21 @@ async def async_execute_deferrable_appliances(
                     ready_ok = _is_ready_sensor_on(coordinator, app.ready_entity)
                     if ready_ok is False:
                         continue
+                    # Brand-neutral programme selection: if a select/input_select entity is mapped & option chosen,
+                    # write it right before pressing Start (works with Miele Mobile Control, Miele@LAN, Home Connect, LG ThinQ, SmartThings)
+                    desired_prog = str(q_rec.get("selected_programme") or "").strip()
+                    if app.programme_entity and desired_prog and app.programme_entity.startswith(("select.", "input_select.")):
+                        cur_prog, avail_progs = _read_programme_select(coordinator, app.programme_entity)
+                        if (not avail_progs or desired_prog in avail_progs) and cur_prog != desired_prog:
+                            p_dom = app.programme_entity.split(".", 1)[0]
+                            await coordinator.hass.services.async_call(
+                                p_dom,
+                                "select_option",
+                                {"entity_id": app.programme_entity, "option": desired_prog},
+                                blocking=True,
+                            )
+                            actions.append(f"select_prog:{sid}={desired_prog}")
+                            await asyncio.sleep(0.2)
                     dom = app.control_entity.split(".", 1)[0]
                     if dom == "button":
                         await coordinator.hass.services.async_call("button", "press", {"entity_id": app.control_entity}, blocking=True)
@@ -1062,10 +1200,21 @@ async def async_save_deferrable_profile(
     profile_mode: str | None = None,
     custom_steps_15m: list[float] | None = None,
     reset_learned: bool = False,
+    programme: str | None = None,
 ) -> dict[str, Any]:
-    """Save user-edited 15-minute bar curve or mode (`auto`/`preset`/`custom`), or reset learned cycles."""
+    """Save user-edited 15-minute bar curve or mode (`auto`/`preset`/`custom`), or reset learned cycles (per-programme when active)."""
     store = _ensure_def_storage(coordinator)
-    p_rec = store["profiles"].setdefault(slot_id, {})
+    p_root = store["profiles"].setdefault(slot_id, {})
+    prog_key = _normalize_programme_key(programme)
+    if not prog_key:
+        q_slot = store["queue"].get(slot_id)
+        if isinstance(q_slot, dict):
+            prog_key = _normalize_programme_key(q_slot.get("selected_programme"))
+    p_rec = (
+        p_root.setdefault("by_programme", {}).setdefault(prog_key, {})
+        if prog_key
+        else p_root
+    )
     if reset_learned:
         p_rec["learned_steps_15m"] = []
         p_rec["learned_cycles"] = 0
@@ -1081,6 +1230,47 @@ async def async_save_deferrable_profile(
     await coordinator.storage.async_save()
     await coordinator.async_run_tariff_simulation()
     return {"ok": True, "payload": coordinator.data.get("deferrable_appliances") or {}}
+
+
+async def async_set_deferrable_programme(
+    coordinator: GridIQCoordinator, slot_id: str, option: str
+) -> dict[str, Any]:
+    """Store chosen programme for an appliance slot, write it to the select entity, and swap the 15-min curve."""
+    apps = {a.slot_id: a for a in get_configured_deferrable_appliances(coordinator.config)}
+    app = apps.get(slot_id)
+    if app is None:
+        return {"ok": False, "error": f"Unknown appliance slot '{slot_id}'."}
+    chosen = str(option or "").strip()
+    store = _ensure_def_storage(coordinator)
+    q_rec = store["queue"].setdefault(slot_id, {})
+    q_rec["selected_programme"] = chosen
+    applied_now = False
+    if (
+        chosen
+        and app.programme_entity
+        and app.programme_entity.startswith(("select.", "input_select."))
+    ):
+        cur_prog, avail_progs = _read_programme_select(coordinator, app.programme_entity)
+        if (not avail_progs or chosen in avail_progs) and cur_prog != chosen:
+            try:
+                p_dom = app.programme_entity.split(".", 1)[0]
+                await coordinator.hass.services.async_call(
+                    p_dom,
+                    "select_option",
+                    {"entity_id": app.programme_entity, "option": chosen},
+                    blocking=True,
+                )
+                applied_now = True
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("GridIQ deferrable programme write deferred (%s): %s", slot_id, err)
+    await coordinator.storage.async_save()
+    await coordinator.async_run_tariff_simulation()
+    return {
+        "ok": True,
+        "applied_now": applied_now,
+        "selected_programme": chosen,
+        "payload": coordinator.data.get("deferrable_appliances") or {},
+    }
 
 
 async def async_handback_deferrable_appliances(

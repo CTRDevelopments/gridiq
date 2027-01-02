@@ -566,6 +566,9 @@ async def async_poll_axle_vpp(coordinator: GridIQCoordinator) -> bool:
     """Poll Axle Energy VPP API when enabled with an API token. Returns True if event changed."""
     cfg = coordinator.config
     if not bool(cfg.get(CONF_ENABLE_AXLE_VPP, False)):
+        from ..repairs import ISSUE_AXLE_TOKEN_INVALID, clear_repair_issue
+
+        clear_repair_issue(coordinator.hass, ISSUE_AXLE_TOKEN_INVALID)
         coordinator.data["axle_vpp_raw"] = None
         coordinator.data["axle_vpp_status"] = "disabled"
         coordinator.data["axle_vpp_error"] = ""
@@ -598,6 +601,15 @@ async def async_poll_axle_vpp(coordinator: GridIQCoordinator) -> bool:
                 coordinator.data["axle_vpp_error"] = (
                     f"Axle API rejected token (HTTP {resp.status}) — verify token in Axle Account Settings."
                 )
+                from ..repairs import ISSUE_AXLE_TOKEN_INVALID, raise_repair_issue
+
+                raise_repair_issue(
+                    coordinator.hass,
+                    ISSUE_AXLE_TOKEN_INVALID,
+                    translation_key=ISSUE_AXLE_TOKEN_INVALID,
+                    severity="error",
+                    translation_placeholders={"status_code": str(resp.status)},
+                )
                 _LOGGER.warning("GridIQ Axle VPP auth error (HTTP %s)", resp.status)
                 return False
             if resp.status != 200:
@@ -615,6 +627,9 @@ async def async_poll_axle_vpp(coordinator: GridIQCoordinator) -> bool:
     payload = body if isinstance(body, dict) else {}
     coordinator.data["axle_vpp_raw"] = payload
     coordinator.data["axle_vpp_last_poll"] = dt_util.now().replace(microsecond=0).isoformat()
+    from ..repairs import ISSUE_AXLE_TOKEN_INVALID, clear_repair_issue
+
+    clear_repair_issue(coordinator.hass, ISSUE_AXLE_TOKEN_INVALID)
     coordinator.data["axle_vpp_error"] = ""
     coordinator.data["axle_vpp_status"] = (
         "event_scheduled" if payload.get("start_time") else "connected_idle"

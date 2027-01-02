@@ -655,7 +655,12 @@ async def _dispatch_inverter_intent(
         if intent.intent == InverterIntentType.FORCE_EXPORT and intent.target_power_kw is not None:
             signed_export_kw = float(intent.target_power_kw)
 
-    eff_intent = intent
+    raw_fs_min = int(coordinator.config.get("hardware_failsafe_minutes", 0) or 0)
+    eff_intent = (
+        replace(intent, failsafe_minutes=raw_fs_min)
+        if (raw_fs_min >= 30 and intent.failsafe_minutes is None and intent.intent != InverterIntentType.SAFE_PARK)
+        else intent
+    )
     eff_min_soc_pct = min_soc_pct
     if intent.intent != InverterIntentType.SAFE_PARK and not min_soc_readable:
         if intent.target_soc_pct is not None or min_soc_pct is not None:
@@ -982,9 +987,21 @@ async def async_restore_inverter_baseline(
         if poll_changed:
             await storage.async_save()
 
+    from ..repairs import ISSUE_BASELINE_RESTORE_PENDING, clear_repair_issue, raise_repair_issue
+
     if not confirmed:
         baseline["restore_pending"] = True
         await storage.async_save()
+        raise_repair_issue(
+            coordinator.hass,
+            ISSUE_BASELINE_RESTORE_PENDING,
+            translation_key=ISSUE_BASELINE_RESTORE_PENDING,
+            severity="warning",
+            translation_placeholders={
+                "backend": str(adapter.display_name),
+                "pending_fields": ", ".join(sorted(rem_rewrite | rem_offline)) or "inverter settings",
+            },
+        )
         fail_reason = (
             "grid_relay_restore_failed"
             if not grid_relay_ok
@@ -1037,6 +1054,7 @@ async def async_restore_inverter_baseline(
     if hasattr(coordinator, "_preheat_runtime"):
         coordinator._preheat_runtime["active"] = False
         coordinator._preheat_runtime["started_at"] = None
+    clear_repair_issue(coordinator.hass, ISSUE_BASELINE_RESTORE_PENDING)
     baseline["active_control"] = False
     baseline["restore_pending"] = False
     if clear_baseline:

@@ -11112,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.9.0-beta.12"
+    assert manifest["version"] == VERSION == "0.9.0-beta.13"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11280,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.12"
+    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.13"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11311,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.9.0-beta.12"
+    assert report.bundle_version == "0.9.0-beta.13"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11321,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.12"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.13"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.9.0-beta.12"
+    assert wrapped_report.bundle_version == "0.9.0-beta.13"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.9.0-beta.12"
+    assert sample_report.bundle_version == "0.9.0-beta.13"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-563%20passing" in rm_txt
+    assert "pytest-573%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-563%20passing" in rm_txt
+    assert "pytest-573%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-563%20passing" in rm_txt
+    assert "pytest-573%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-563%20passing" in rm_txt
+    assert "pytest-573%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-563%20passing" in rm_txt
+    assert "pytest-573%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22127,7 +22127,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MIGRATING_TO_GRIDIQ.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.9.0-beta.12" in mv_txt
+    assert "v0.9.0-beta.13" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22279,7 +22279,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.9.0-beta.12" in mv
+    assert "v0.9.0-beta.13" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -29374,3 +29374,412 @@ def test_v090_beta12_provider_aware_axle_labels_in_trajectory_and_plan_table() -
         "<span>${this._escHtml(winBadgeLabel)}</span>",
     ):
         assert tok in ec_js, f"Missing {tok!r} in gridiq-energy-card.js"
+
+
+# =============================================================================
+# V0.9.0-BETA.13: NATIVE HOME ASSISTANT REPAIRS + DUAL-SOURCE AGILE IMPORT &
+#                 OUTGOING EXPORT FORECASTING + HARDWARE EXPIRING HOLD TIMERS +
+#                 PER-PROGRAMME 15m CURVES, AGENDA PROGRAMME PICKER & UI POLISH
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_v090_beta13_repairs_axle_token_invalid_raises_and_clears_on_recovery(
+    fake_hass: Any,
+    monkeypatch: Any,
+) -> None:
+    """Axle API HTTP 401 raises native HA Repair issue `axle_token_invalid`, and next HTTP 200 clears it automatically."""
+    from custom_components.gridiq.const import CONF_AXLE_API_TOKEN, CONF_ENABLE_AXLE_VPP, DOMAIN
+    from custom_components.gridiq.engines.flexibility import async_poll_axle_vpp
+    from custom_components.gridiq.repairs import ISSUE_AXLE_TOKEN_INVALID
+
+    class _FakeResp:
+        def __init__(self, status: int, body: dict[str, Any] | None = None) -> None:
+            self.status = status
+            self._body = body or {}
+        async def __aenter__(self) -> "_FakeResp": return self
+        async def __aexit__(self, *a: Any) -> None: return None
+        async def json(self, content_type: Any = None) -> dict[str, Any]: return self._body
+
+    class _FakeSess:
+        def __init__(self, status: int) -> None: self._status = status
+        def get(self, *a: Any, **kw: Any) -> _FakeResp: return _FakeResp(self._status, {})
+
+    coord = _make_coordinator(fake_hass, {CONF_ENABLE_AXLE_VPP: True, CONF_AXLE_API_TOKEN: "bad_tok"})
+    monkeypatch.setattr("custom_components.gridiq.engines.flexibility.async_get_clientsession", lambda h: _FakeSess(401))
+    ok1 = await async_poll_axle_vpp(coord)
+    assert ok1 is False
+    assert (DOMAIN, ISSUE_AXLE_TOKEN_INVALID) in getattr(fake_hass, "_repair_issues", {})
+
+    monkeypatch.setattr("custom_components.gridiq.engines.flexibility.async_get_clientsession", lambda h: _FakeSess(200))
+    await async_poll_axle_vpp(coord)
+    assert (DOMAIN, ISSUE_AXLE_TOKEN_INVALID) not in getattr(fake_hass, "_repair_issues", {})
+
+
+@pytest.mark.asyncio
+async def test_v090_beta13_repairs_solcast_poll_failure_and_recovery(fake_hass: Any) -> None:
+    """Solcast update_forecasts error raises `solcast_poll_failed` Repair issue and clears it on next clean poll."""
+    from custom_components.gridiq.const import CONF_ENABLE_SOLAR_PV, CONF_SOLCAST_TODAY, DOMAIN
+    from custom_components.gridiq.repairs import ISSUE_SOLCAST_POLL_FAILED
+
+    coord = _make_coordinator(
+        fake_hass,
+        {CONF_ENABLE_SOLAR_PV: True, CONF_SOLCAST_TODAY: "sensor.solcast_today"},
+    )
+    fake_hass.services.set_available("solcast_solar", "update_forecasts", True)
+    orig_call = fake_hass.services.async_call
+
+    async def _fail_call(domain: str, service: str, data: dict[str, Any], blocking: bool = False) -> None:
+        if domain == "solcast_solar":
+            raise RuntimeError("429 API daily limit exceeded")
+        await orig_call(domain, service, data, blocking=blocking)
+
+    fake_hass.services.async_call = _fail_call
+    await coord.async_poll_solcast_forecasts(force=True)
+    assert (DOMAIN, ISSUE_SOLCAST_POLL_FAILED) in getattr(fake_hass, "_repair_issues", {})
+
+    fake_hass.services.async_call = orig_call
+    await coord.async_poll_solcast_forecasts(force=True)
+    assert (DOMAIN, ISSUE_SOLCAST_POLL_FAILED) not in getattr(fake_hass, "_repair_issues", {})
+
+
+@pytest.mark.asyncio
+async def test_v090_beta13_agile_forecast_falls_back_to_agilepredict_and_serves_outgoing_export(
+    fake_hass: Any,
+    monkeypatch: Any,
+) -> None:
+    """When agileforecast.co.uk fails, kraken_fetcher falls back to agilepredict.com and populates pre-16:00 Day-2 forecasts for both Agile Import and Outgoing Agile Export."""
+    from custom_components.gridiq.adapters.tariffs.kraken_fetcher import (
+        _async_fetch_agile_forecast,
+        resolve_pairing_rates,
+    )
+
+    calls: list[str] = []
+
+    async def _fake_get_json(_session: Any, url: str) -> Any:
+        calls.append(url)
+        if "agileforecast.co.uk" in url:
+            return None
+        return [
+            {
+                "prices": [
+                    {"date_time": "2027-01-03T16:30:00Z", "agile_pred": 38.0},
+                    {"date_time": "2027-01-03T02:00:00Z", "agile_pred": 8.0},
+                ]
+            }
+        ]
+
+    monkeypatch.setattr("custom_components.gridiq.adapters.tariffs.kraken_fetcher._async_get_json", _fake_get_json)
+    rate_cache: dict[str, Any] = {}
+    rec = await _async_fetch_agile_forecast(None, "C", rate_cache, force=True)
+    assert rec is not None and rec["source"] == "agilepredict"
+    assert any("agileforecast.co.uk" in u for u in calls)
+    assert any("agilepredict.com" in u for u in calls)
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.storage.data["tariff_rate_cache"] = rate_cache
+    rates = resolve_pairing_rates(
+        coord,
+        "octopus_go_agile_out",
+        datetime.datetime(2027, 1, 2, 0, 0, 0),
+        region="C",
+        enable_agile_forecast=True,
+    )
+    assert rates.export_source == "agile_forecast"
+    assert rates.export_p[81] > 18.0
+    assert rates.confirmed_export_mask[81] is False
+
+
+@pytest.mark.asyncio
+async def test_v090_beta13_brand_neutral_programme_select_writes_option_before_pressing_start_and_accepts_programmed_ready(
+    fake_hass: Any,
+) -> None:
+    """Mapping a standard select.* programme entity writes select.select_option right before pressing button.press at the optimal slot, and Programmed/Waiting states auto-schedule hands-free."""
+    from custom_components.gridiq.const import (
+        CONF_DEF_APP1_CONTROL_ENTITY,
+        CONF_DEF_APP1_EARLIEST_START,
+        CONF_DEF_APP1_LATEST_FINISH,
+        CONF_DEF_APP1_MODE,
+        CONF_DEF_APP1_NAME,
+        CONF_DEF_APP1_PRESET,
+        CONF_DEF_APP1_PROGRAMME_ENTITY,
+        CONF_DEF_APP1_READY_ENTITY,
+        DEF_MODE_BUTTON_SCRIPT,
+    )
+    from custom_components.gridiq.engines.deferrable_loads import (
+        async_execute_deferrable_appliances,
+        schedule_deferrable_appliances,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("sensor.washer_status", "Programmed")
+    fake_hass.states.set(
+        "select.washer_programme",
+        "Cottons",
+        {"options": ["Cottons", "ECO 40-60", "Express 20", "Delicates"]},
+    )
+    fake_hass.states.set("button.washer_start", "unknown")
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_DEF_APP1_NAME: "Washing Machine",
+            CONF_DEF_APP1_PRESET: "washer_30_40",
+            CONF_DEF_APP1_MODE: DEF_MODE_BUTTON_SCRIPT,
+            CONF_DEF_APP1_CONTROL_ENTITY: "button.washer_start",
+            CONF_DEF_APP1_READY_ENTITY: "sensor.washer_status",
+            CONF_DEF_APP1_PROGRAMME_ENTITY: "select.washer_programme",
+            CONF_DEF_APP1_EARLIEST_START: "00:00",
+            CONF_DEF_APP1_LATEST_FINISH: "00:00",
+        },
+    )
+    coord.storage.data["deferrable_appliances"] = {
+        "profiles": {},
+        "active_learn": {},
+        "queue": {"app1": {"selected_programme": "ECO 40-60"}},
+    }
+    res = schedule_deferrable_appliances(
+        coord,
+        start_sim_dt=datetime.datetime(2027, 1, 2, 0, 0, 0),
+        now=datetime.datetime(2027, 1, 2, 23, 30, 0),
+        import_p_slots=[7.0 if i >= 47 else 28.0 for i in range(96)],
+        export_p_slots=[15.0] * 96,
+        solar_kwh_slots=[0.0] * 96,
+        base_load_kwh_slots=[0.3] * 96,
+        slot_minutes=30,
+    )
+    row = res["appliances"][0]
+    assert row["ready_state"] is True
+    assert row["scheduled"] is True
+    assert row["programme_options"] == ["Cottons", "ECO 40-60", "Express 20", "Delicates"]
+    assert row["selected_programme"] == "ECO 40-60"
+    # ECO 40-60 automatically resolves to the 3h (~0.66 kWh) 15-min curve!
+    assert row["profile"]["duration_min"] == 180
+    assert row["profile"]["total_kwh"] == pytest.approx(0.66, abs=0.05)
+
+    acts = await async_execute_deferrable_appliances(coord, now=datetime.datetime(2027, 1, 2, 23, 30, 0))
+    assert "select_prog:app1=ECO 40-60" in acts
+    assert "trigger:app1" in acts
+    svc_seq = [(c[0], c[1]) for c in fake_hass.services.calls if c[0] in ("select", "button")]
+    assert svc_seq == [("select", "select_option"), ("button", "press")]
+    assert fake_hass.states.get("select.washer_programme").state == "ECO 40-60"
+
+
+@pytest.mark.asyncio
+async def test_v090_beta13_per_programme_15m_curves_swap_on_selection_and_learn_independently(
+    fake_hass: Any,
+) -> None:
+    """Switching programme swaps the 15-min curve (Express 20 -> 30m/0.32kWh vs Cottons 60 -> 2.5h/1.45kWh), and custom/Shelly curves are stored per programme without cross-contaminating."""
+    from custom_components.gridiq.const import (
+        CONF_DEF_APP1_EARLIEST_START,
+        CONF_DEF_APP1_LATEST_FINISH,
+        CONF_DEF_APP1_NAME,
+        CONF_DEF_APP1_POWER_ENTITY,
+        CONF_DEF_APP1_PRESET,
+        CONF_DEF_APP1_PROGRAMME_ENTITY,
+    )
+    from custom_components.gridiq.engines.deferrable_loads import (
+        async_save_deferrable_profile,
+        get_configured_deferrable_appliances,
+        resolve_appliance_profile_15m,
+        update_deferrable_appliance_learner,
+    )
+
+    fake_hass.states.set("select.washer_programme", "Express 20", {"options": ["Cottons", "ECO 40-60", "Express 20", "Cottons 60°C"]})
+    fake_hass.states.set("sensor.washer_power", "0")
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_DEF_APP1_NAME: "Washing Machine",
+            CONF_DEF_APP1_PRESET: "washer_30_40",
+            CONF_DEF_APP1_PROGRAMME_ENTITY: "select.washer_programme",
+            CONF_DEF_APP1_POWER_ENTITY: "sensor.washer_power",
+            CONF_DEF_APP1_EARLIEST_START: "00:00",
+            CONF_DEF_APP1_LATEST_FINISH: "00:00",
+        },
+    )
+    app = get_configured_deferrable_appliances(coord.config)[0]
+
+    p_exp = resolve_appliance_profile_15m(coord, app, programme="Express 20")
+    p_eco = resolve_appliance_profile_15m(coord, app, programme="ECO 40-60")
+    p_hot = resolve_appliance_profile_15m(coord, app, programme="Cottons 60°C")
+    assert p_exp["duration_min"] == 30 and p_exp["total_kwh"] == pytest.approx(0.32, abs=0.05)
+    assert p_eco["duration_min"] == 180 and p_eco["total_kwh"] == pytest.approx(0.66, abs=0.05)
+    assert p_hot["duration_min"] == 150 and p_hot["total_kwh"] == pytest.approx(1.55, abs=0.05)
+
+    # Save custom curve for Express 20 ONLY — must NOT alter ECO 40-60!
+    await async_save_deferrable_profile(
+        coord, "app1", profile_mode="custom", custom_steps_15m=[0.20, 0.15], programme="Express 20"
+    )
+    p_exp2 = resolve_appliance_profile_15m(coord, app, programme="Express 20")
+    p_eco2 = resolve_appliance_profile_15m(coord, app, programme="ECO 40-60")
+    assert p_exp2["active_source"] == "custom" and p_exp2["total_kwh"] == pytest.approx(0.35, abs=0.01)
+    assert p_eco2["active_source"] == "preset" and p_eco2["total_kwh"] == pytest.approx(0.66, abs=0.05)
+
+    # Passive Shelly cycle while ECO 40-60 is active learns into ECO 40-60 bucket only!
+    fake_hass.states.set("select.washer_programme", "ECO 40-60", {"options": ["Cottons", "ECO 40-60", "Express 20"]})
+    t0 = datetime.datetime(2027, 1, 2, 10, 0, 0)
+    fake_hass.states.set("sensor.washer_power", "1200")
+    update_deferrable_appliance_learner(coord, now=t0)
+    update_deferrable_appliance_learner(coord, now=t0 + datetime.timedelta(minutes=15))
+    fake_hass.states.set("sensor.washer_power", "2")
+    update_deferrable_appliance_learner(coord, now=t0 + datetime.timedelta(minutes=16))
+    dirty = update_deferrable_appliance_learner(coord, now=t0 + datetime.timedelta(minutes=30))
+    assert dirty is True
+    p_eco_l = resolve_appliance_profile_15m(coord, app, programme="ECO 40-60")
+    p_cot_l = resolve_appliance_profile_15m(coord, app, programme="Cottons")
+    assert p_eco_l["active_source"] == "learned" and p_eco_l["learned_cycles"] == 1
+    assert p_cot_l["active_source"] == "preset"
+
+
+@pytest.mark.asyncio
+async def test_v090_beta13_givenergy_and_luxpower_bounded_expiring_hold_timers_and_flash_guard(
+    fake_hass: Any,
+    monkeypatch: Any,
+) -> None:
+    """When failsafe_minutes=60 is passed, GivEnergy and LuxPower write bounded rolling Slot 1 windows (now-5m..now+60m) and skip redundant flash writes while >= 20m remain."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters import givenergy as giv_mod
+    from custom_components.gridiq.adapters.inverters import luxpower as lux_mod
+    from custom_components.gridiq.adapters.inverters.givenergy import GivEnergyInverterAdapter
+    from custom_components.gridiq.adapters.inverters.luxpower import LuxPowerInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_GIV_CHARGE_END1,
+        CONF_GIV_CHARGE_START1,
+        CONF_LUX_AC_CHARGE_END1,
+        CONF_LUX_AC_CHARGE_START1,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fixed_now = datetime.datetime(2027, 1, 2, 14, 0, 0)
+    monkeypatch.setattr(giv_mod.dt_util, "now", lambda: fixed_now)
+    monkeypatch.setattr(lux_mod.dt_util, "now", lambda: fixed_now)
+
+    fake_hass.states.set("time.giv_c_s1", "00:30:00")
+    fake_hass.states.set("time.giv_c_e1", "04:30:00")
+    fake_hass.states.set("switch.giv_chg", "off")
+    giv = GivEnergyInverterAdapter()
+    giv_cfg = {
+        CONF_GIV_CHARGE_START1: "time.giv_c_s1",
+        CONF_GIV_CHARGE_END1: "time.giv_c_e1",
+        CONF_FORCE_CHARGE_SWITCH_ENTITY: "switch.giv_chg",
+    }
+    res_g1 = await giv.async_execute_intent(
+        fake_hass,
+        giv_cfg,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.0, failsafe_minutes=60),
+    )
+    assert res_g1.applied is True
+    assert fake_hass.states.get("time.giv_c_s1").state == "13:55:00"
+    assert fake_hass.states.get("time.giv_c_e1").state == "15:00:00"
+
+    fake_hass.services.calls.clear()
+    monkeypatch.setattr(giv_mod.dt_util, "now", lambda: datetime.datetime(2027, 1, 2, 14, 10, 0))
+    await giv.async_execute_intent(
+        fake_hass,
+        giv_cfg,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.0, failsafe_minutes=60),
+    )
+    assert not any(c[0] == "time" for c in fake_hass.services.calls)
+
+    fake_hass.services.set_available("time", "set_value", True)
+    fake_hass.states.set("time.lux_c_s1", "00:30:00")
+    fake_hass.states.set("time.lux_c_e1", "04:30:00")
+    fake_hass.states.set("switch.lux_chg", "off")
+    monkeypatch.setattr(lux_mod.dt_util, "now", lambda: fixed_now)
+    lux = LuxPowerInverterAdapter()
+    res_l = await lux.async_execute_intent(
+        fake_hass,
+        {CONF_LUX_AC_CHARGE_START1: "time.lux_c_s1", CONF_LUX_AC_CHARGE_END1: "time.lux_c_e1", CONF_FORCE_CHARGE_SWITCH_ENTITY: "switch.lux_chg"},
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.0, failsafe_minutes=60),
+    )
+    assert res_l.applied is True
+    assert fake_hass.states.get("time.lux_c_s1").state == "13:55:00"
+    assert fake_hass.states.get("time.lux_c_e1").state == "15:00:00"
+
+
+@pytest.mark.asyncio
+async def test_v090_beta13_solaredge_and_foxess_honor_failsafe_minutes(
+    fake_hass: Any,
+    monkeypatch: Any,
+) -> None:
+    """SolarEdge writes failsafe_minutes*60 to storage_command_timeout and FoxESS passes bounded start/end to update_charge_period."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters import foxess as fox_mod
+    from custom_components.gridiq.adapters.inverters.foxess import FoxESSInverterAdapter
+    from custom_components.gridiq.adapters.inverters.solaredge import SolarEdgeInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_FOX_CHARGE_PERIOD_INVERTER_ID,
+        CONF_SE_COMMAND_MODE_ENTITY,
+        CONF_SE_COMMAND_TIMEOUT_ENTITY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("select.se_cmd", "Maximize Self Consumption", {"options": ["Maximize Self Consumption", "Charge from Solar Power and Grid"]})
+    fake_hass.states.set("number.se_timeout", "3600", {"min": 60, "max": 86400})
+    se = SolarEdgeInverterAdapter()
+    await se.async_execute_intent(
+        fake_hass,
+        {CONF_SE_COMMAND_MODE_ENTITY: "select.se_cmd", CONF_SE_COMMAND_TIMEOUT_ENTITY: "number.se_timeout"},
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.0, failsafe_minutes=45),
+    )
+    assert float(fake_hass.states.get("number.se_timeout").state) == pytest.approx(2700.0, abs=1.0)
+
+    monkeypatch.setattr(fox_mod.dt_util, "now", lambda: datetime.datetime(2027, 1, 2, 2, 0, 0))
+    fake_hass.services.set_available("foxess_modbus", "update_charge_period", True)
+    fake_hass.services.calls.clear()
+    fox = FoxESSInverterAdapter()
+    await fox.async_execute_intent(
+        fake_hass,
+        {CONF_FOX_CHARGE_PERIOD_INVERTER_ID: "fox_inv_1"},
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.0, failsafe_minutes=60),
+    )
+    cp_calls = [c[2] for c in fake_hass.services.calls if c[0] == "foxess_modbus" and c[1] == "update_charge_period"]
+    assert cp_calls and cp_calls[-1]["start"] == "01:55" and cp_calls[-1]["end"] == "03:00"
+
+
+def test_v090_beta13_translations_issues_hassfest_schema_and_failsafe_and_programme_options() -> None:
+    """translations/en.json defines valid hassfest `issues` entries for all 4 GridIQ Repairs, exposes hardware_failsafe_minutes, and documents def_app programme_entity."""
+    import json as _json
+    root_dir = Path(__file__).resolve().parents[1]
+    en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert "issues" in en
+    for key in ("axle_token_invalid", "inverter_offline", "solcast_poll_failed", "baseline_restore_pending"):
+        assert key in en["issues"]
+        assert en["issues"][key].get("title") and en["issues"][key].get("description")
+    assert "hardware_failsafe_minutes" in en["options"]["step"]["inverter"]["data"]
+    assert "def_app1_programme_entity" in en["options"]["step"]["deferrable_appliance_edit"]["data"]
+
+
+def test_v090_beta13_frontend_inline_agenda_appliance_tag_programme_picker_and_single_line_controls() -> None:
+    """Energy card appends scheduled appliances into Agenda row reasonTxt, exposes Programme Select picker on Agenda & Learning, trims Learning pills, and syncs Auto-Scheduled badge."""
+    root_dir = Path(__file__).resolve().parents[1]
+    ec_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    for tok in (
+        "let applianceAgendaTag = '';",
+        "evAgendaTag + thermalAgendaTag + applianceAgendaTag",
+        "data-def-prog-slot",
+        "gridiq/set_deferrable_programme",
+        ">Queue (${this._escHtml(a.best_start_label || '—')})</button>",
+        ">Save</button>",
+        '<span class="def-badge learned">Auto-Scheduled</span>',
+    ):
+        assert tok in ec_js, f"Missing {tok!r} in gridiq-energy-card.js"
+
+
+def test_v090_beta13_docs_hardware_timers_repairs_and_readme_badge_parity() -> None:
+    """COMPARING_GRIDIQ.md reflects live expiring hold timers + native HA Repairs and README badge matches exact pytest count."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    cmp_md = (root_dir / "docs" / "COMPARING_GRIDIQ.md").read_text(encoding="utf-8")
+    ug_md = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    rm_md = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+
+    assert "Opt-in bounded 45–90 min hardware expiry" in cmp_md
+    assert "Native Home Assistant Repairs" in ug_md
+    assert "Agenda Programme Picker & Per-Programme 15-Min Curves" in ug_md
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm_md
+    assert f"**{actual_tests} `pytest` tests**" in rm_md

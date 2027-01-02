@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from ...const import (
     CONF_EXPORT_LIMIT_ENTITY,
@@ -725,11 +726,32 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
         end_eid: str,
         actions: list[str],
         label: str,
+        *,
+        failsafe_minutes: int | None = None,
     ) -> None:
-        """Open Slot 1 to 00:00-23:59 if not already open, caching user's original times for SAFE_PARK."""
+        """Open Slot 1 to 00:00-23:59 (default) or a flash-safe bounded expiring window when failsafe_minutes is set."""
+        target_start = _SLOT_OPEN_START_HHMM
+        target_end = _SLOT_OPEN_END_HHMM
+        if failsafe_minutes is not None and int(failsafe_minutes) >= 30:
+            now_dt = dt_util.now().replace(tzinfo=None, second=0, microsecond=0)
+            now_min = now_dt.hour * 60 + now_dt.minute
+            cur_s = _normalize_hhmm(read_str(hass, start_eid)) if start_eid else None
+            cur_e = _normalize_hhmm(read_str(hass, end_eid)) if end_eid else None
+            if cur_s and cur_e and (cur_s, cur_e) != (_SLOT_OPEN_START_HHMM, _SLOT_OPEN_END_HHMM):
+                cs_m = int(cur_s[:2]) * 60 + int(cur_s[3:5])
+                ce_m = int(cur_e[:2]) * 60 + int(cur_e[3:5])
+                if cs_m <= now_min and (ce_m - now_min) >= 20 and (ce_m - now_min) <= int(failsafe_minutes) + 15:
+                    return
+            s_min = max(0, now_min - 5)
+            e_min = min(1439, now_min + int(failsafe_minutes))
+            if e_min <= s_min + 10:
+                s_min = max(0, e_min - 30)
+            target_start = f"{s_min // 60:02d}:{s_min % 60:02d}"
+            target_end = f"{e_min // 60:02d}:{e_min % 60:02d}"
+
         for eid, target, suffix in (
-            (start_eid, _SLOT_OPEN_START_HHMM, "start1"),
-            (end_eid, _SLOT_OPEN_END_HHMM, "end1"),
+            (start_eid, target_start, "start1"),
+            (end_eid, target_end, "end1"),
         ):
             if not eid:
                 continue
@@ -1015,6 +1037,7 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
                 str(config.get(CONF_GIV_CHARGE_END1) or "").strip(),
                 actions,
                 "chg",
+                failsafe_minutes=intent.failsafe_minutes,
             )
 
             target_soc = max(_GIV_MIN_RESERVE_SOC, min(100.0, float(intent.target_soc_pct or 100.0)))
@@ -1067,6 +1090,7 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
                 str(config.get(CONF_GIV_DISCHARGE_END1) or "").strip(),
                 actions,
                 "dis",
+                failsafe_minutes=intent.failsafe_minutes,
             )
 
             if min_soc_eid and intent.target_soc_pct is not None:

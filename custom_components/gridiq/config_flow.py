@@ -324,6 +324,8 @@ from .const import (
     CONF_GRID_POWER_L3,
     CONF_GRID_OUTAGE_SENSOR,
     CONF_GRID_SWITCH_POSITION,
+    CONF_HARDWARE_FAILSAFE_MINUTES,
+    DEFAULT_HARDWARE_FAILSAFE_MINUTES,
     CONF_GX_GRID_SETPOINT_ENTITY,
     CONF_GX_MIN_SOC_ENTITY,
     CONF_GX_SLAVE_ID,
@@ -1364,6 +1366,22 @@ def _unified_inverter_schema(
                     default=defaults.get(CONF_ENABLE_OFF_GRID_IDLE, False),
                 )
             ] = selector.BooleanSelector()
+        schema[
+            vol.Optional(
+                CONF_HARDWARE_FAILSAFE_MINUTES,
+                default=str(int(defaults.get(CONF_HARDWARE_FAILSAFE_MINUTES, DEFAULT_HARDWARE_FAILSAFE_MINUTES) or 0)),
+            )
+        ] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    {"value": "0", "label": "Off (Standard Full-Day Slot Window)"},
+                    {"value": "45", "label": "45 Minutes (Auto-Expire to Self-Use)"},
+                    {"value": "60", "label": "60 Minutes (Recommended Auto-Expire Failsafe)"},
+                    {"value": "90", "label": "90 Minutes (Extended Auto-Expire Failsafe)"},
+                ],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
 
     if backend == INVERTER_BACKEND_VICTRON_GX:
         schema.update(
@@ -3990,6 +4008,7 @@ def _deferrable_appliance_slot_schema(defaults: dict[str, Any], slot_num: int) -
             ),
             vol.Optional(k("control_entity"), description=_opt_suggested(defaults, k("control_entity"))): _entity_sel(["switch", "input_boolean", "button", "script"]),
             vol.Optional(k("ready_entity"), description=_opt_suggested(defaults, k("ready_entity"))): _entity_sel(["binary_sensor", "sensor"]),
+            vol.Optional(k("programme_entity"), description=_opt_suggested(defaults, k("programme_entity"))): _entity_sel(["select", "input_select"]),
             vol.Optional(k("power_entity"), description=_opt_suggested(defaults, k("power_entity"))): _entity_sel("sensor", "power"),
             vol.Optional(
                 k("power_kw"),
@@ -6060,6 +6079,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 f"def_app{slot_num}_name",
                 f"def_app{slot_num}_control_entity",
                 f"def_app{slot_num}_ready_entity",
+                f"def_app{slot_num}_programme_entity",
                 f"def_app{slot_num}_power_entity",
             )
             self._store_step(user_input, opt_keys)

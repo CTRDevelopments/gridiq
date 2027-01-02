@@ -282,7 +282,7 @@
           "tariff_region": "UK DNO region code (A–P). Auto-filled when a UK postcode is entered above.",
           "active_tariff_pairing": "Your actual Import + Export tariff pairing used for live dispatch, overnight targets, and daily billing. Choose Custom Tariff for manual rates or non-UK setups.",
           "compare_tariff_pairings": "Select additional UK tariff pairings to benchmark daily alongside your active tariff using GridIQ's unified 48-hour Dynamic Programming optimizer.",
-          "enable_agile_forecast": "Uses all confirmed Kraken and HA rates first, then stitches predicted regional Agile Import prices for unconfirmed Days 2–3 slots from agileforecast.co.uk (marked EST / dashed bars) so the 48h optimizer can plan across midnight before 16:00 publication.",
+          "enable_agile_forecast": "Optional free pre-16:00 Day-2 price forecast for Octopus Agile Import & Outgoing Agile (fetches agileforecast.co.uk with automatic fallback to agilepredict.com). Confirmed Octopus Kraken rates always take priority once published at 16:00.",
           "import_rate_sensor": "Optional account-specific import rate entity (e.g. BottlecapDave Octopus or stevekirtley EDF Energy UK current_day_rates / current_rate — next_day_rates is merged automatically). Overrides public Kraken rates for your active tariff only so Loyal, retention, or fixed account prices are 100% exact while comparison cards keep public regional rates.",
           "export_rate_sensor": "Optional account-specific export rate entity (next_day_rates is merged automatically). Leave blank to pull confirmed regional export rates directly from Kraken.",
           "standing_charge_sensor": "Optional HA standing charge sensor (e.g. BottlecapDave Octopus or EDF Energy UK electricity current_standing_charge) for exact daily billing on your active tariff.",
@@ -663,7 +663,8 @@
           "battery_discharge_power": "Battery Discharging Power (Split Sensor)",
           "grid_outage_sensor": "Grid Outage / Backup Status Sensor (Optional)",
           "plugin_control_enable_entity": "External Control / RS485 / Modbus Enable or Vendor HEMS Entity",
-          "plugin_power_setpoint_entity": "Active Power Setpoint Entity (W)"
+          "plugin_power_setpoint_entity": "Active Power Setpoint Entity (W)",
+          "hardware_failsafe_minutes": "Hardware Expiring Hold Timer (Auto-Revert to Self-Use)"
         },
         "data_description": {
           "solax_control_method": "Auto-Detect prefers RAM-only SolaX Gen4+ Mode 1 Remote Control (zero EEPROM wear), then Sofar HYD Passive Mode, then Standard Work Mode + Min SoC (Solis / Growatt / SolaX Gen2-3).",
@@ -711,7 +712,8 @@
           "anker_power_setpoint_entity": "Optional battery power setpoint (Local Modbus TCP) or system output preset (ha-anker-solix) used for active charge, hold, and export.",
           "grid_outage_sensor": "Optional gateway/inverter grid-status, Grid Lost alarm, EPS/backup sensor, or grid-side voltage/frequency sensor. Enables sub-second utility outage logging (90-day record), Live outage alert banners, and automatic backup protection.",
           "plugin_control_enable_entity": "Marstek RS485 Control Mode or EcoFlow PowerOcean Modbus Control switch (enabled before commands, restored last only if GridIQ enabled it), or Zendure Vendor HEMS / Smart Matching toggle (checked/disabled so GridIQ owns control cleanly).",
-          "plugin_power_setpoint_entity": "Signed or unsigned active power setpoint number entity (Marstek Venus, Hoymiles MS-A2 power_ctrl, Sessy power_setpoint, or EcoFlow PowerOcean battery_power)."
+          "plugin_power_setpoint_entity": "Signed or unsigned active power setpoint number entity (Marstek Venus, Hoymiles MS-A2 power_ctrl, Sessy power_setpoint, or EcoFlow PowerOcean battery_power).",
+          "hardware_failsafe_minutes": "Optional safety timer on supported inverters (SolarEdge, GivEnergy, LuxPower/EG4, FoxESS charge periods). Sets a rolling bounded window (45–90 min) so the inverter automatically returns to Self-Use if Home Assistant loses power mid-slot."
         }
       },
       "tariffs": {
@@ -797,7 +799,7 @@
           "tariff_region": "UK DNO region code (A–P). Auto-filled when a UK postcode is entered above.",
           "active_tariff_pairing": "Your actual Import + Export tariff pairing used for live dispatch, overnight targets, and daily billing. Choose Custom Tariff for manual rates or non-UK setups.",
           "compare_tariff_pairings": "Select additional UK tariff pairings to benchmark daily alongside your active tariff using GridIQ's unified 48-hour Dynamic Programming optimizer.",
-          "enable_agile_forecast": "Uses all confirmed Kraken and HA rates first, then stitches predicted regional Agile Import prices for unconfirmed Days 2–3 slots from agileforecast.co.uk (marked EST / dashed bars) so the 48h optimizer can plan across midnight before 16:00 publication.",
+          "enable_agile_forecast": "Optional free pre-16:00 Day-2 price forecast for Octopus Agile Import & Outgoing Agile (fetches agileforecast.co.uk with automatic fallback to agilepredict.com). Confirmed Octopus Kraken rates always take priority once published at 16:00.",
           "import_rate_sensor": "Optional account-specific import rate entity (e.g. BottlecapDave Octopus or stevekirtley EDF Energy UK current_day_rates / current_rate — next_day_rates is merged automatically). Overrides public Kraken rates for your active tariff only so Loyal, retention, or fixed account prices are 100% exact while comparison cards keep public regional rates.",
           "export_rate_sensor": "Optional account-specific export rate entity (next_day_rates is merged automatically). Leave blank to pull confirmed regional export rates directly from Kraken.",
           "standing_charge_sensor": "Optional HA standing charge sensor (e.g. BottlecapDave Octopus or EDF Energy UK electricity current_standing_charge) for exact daily billing on your active tariff.",
@@ -1383,7 +1385,11 @@
           "def_app4_recurring": "Daily Recurring (Auto-Schedule Every Day)",
           "def_app4_notify_on_queue": "Push Alert Immediately When Queued (Delay-Start Offset)",
           "def_app4_notify_on_start": "Push Alert When Optimal Slot Starts",
-          "def_app4_notify_on_shift": "Auto-Resend Push Alert If Best Start Shifts ≥ 30 min"
+          "def_app4_notify_on_shift": "Auto-Resend Push Alert If Best Start Shifts ≥ 30 min",
+          "def_app1_programme_entity": "Programme Select Entity (Optional — Pick Cycle & 15m Curve)",
+          "def_app2_programme_entity": "Programme Select Entity (Optional — Pick Cycle & 15m Curve)",
+          "def_app3_programme_entity": "Programme Select Entity (Optional — Pick Cycle & 15m Curve)",
+          "def_app4_programme_entity": "Programme Select Entity (Optional — Pick Cycle & 15m Curve)"
         },
         "data_description": {
           "def_app1_power_entity": "Map a Shelly Plug / PM Mini power sensor so GridIQ passively learns this machine's real 15-minute power curve and never cuts power mid-cycle.",
@@ -1397,9 +1403,31 @@
           "def_app3_latest_finish": "Per-machine latest finish deadline in 24h HH:MM (supports overnight wrap such as 22:00 → 07:00). Use 00:00 → 00:00 for Anytime (24h / no time restriction).",
           "def_app4_power_entity": "Map a Shelly Plug / PM Mini power sensor so GridIQ passively learns this machine's real 15-minute power curve and never cuts power mid-cycle.",
           "def_app4_earliest_start": "Per-machine earliest start time in 24h HH:MM (e.g. 22:00 overnight or 07:00 daytime). Use 00:00 → 00:00 for Anytime (24h / no time restriction).",
-          "def_app4_latest_finish": "Per-machine latest finish deadline in 24h HH:MM (supports overnight wrap such as 22:00 → 07:00). Use 00:00 → 00:00 for Anytime (24h / no time restriction)."
+          "def_app4_latest_finish": "Per-machine latest finish deadline in 24h HH:MM (supports overnight wrap such as 22:00 → 07:00). Use 00:00 → 00:00 for Anytime (24h / no time restriction).",
+          "def_app1_programme_entity": "Optional standard select/input_select entity (e.g. Miele Mobile Control Program, Home Connect Selected Program, or SmartThings). Lets you pick the cycle directly on the Agenda card, swaps to that programme's 15-minute power curve automatically, and writes it right before pressing Start — zero scripts required.",
+          "def_app2_programme_entity": "Optional standard select/input_select entity (e.g. Miele Mobile Control Program, Home Connect Selected Program, or SmartThings). Lets you pick the cycle directly on the Agenda card, swaps to that programme's 15-minute power curve automatically, and writes it right before pressing Start — zero scripts required.",
+          "def_app3_programme_entity": "Optional standard select/input_select entity (e.g. Miele Mobile Control Program, Home Connect Selected Program, or SmartThings). Lets you pick the cycle directly on the Agenda card, swaps to that programme's 15-minute power curve automatically, and writes it right before pressing Start — zero scripts required.",
+          "def_app4_programme_entity": "Optional standard select/input_select entity (e.g. Miele Mobile Control Program, Home Connect Selected Program, or SmartThings). Lets you pick the cycle directly on the Agenda card, swaps to that programme's 15-minute power curve automatically, and writes it right before pressing Start — zero scripts required."
         }
       }
+    }
+  },
+  "issues": {
+    "axle_token_invalid": {
+      "title": "Axle Energy API token rejected (HTTP {status_code})",
+      "description": "GridIQ could not poll Axle Energy VPP events because the API returned HTTP {status_code}. Open **Settings → Devices & services → GridIQ → Configure → Tariffs, Region & Forecasts** to update your Axle API token, or disable Axle VPP if you no longer use it. This notice clears automatically on the next valid poll."
+    },
+    "inverter_offline": {
+      "title": "Core inverter or battery sensors offline",
+      "description": "GridIQ paused live inverter control because required sensor readings have been unavailable: {detail}. Check your inverter network connection or Home Assistant integration; GridIQ will resume safely and clear this notice automatically once sensor readings return."
+    },
+    "solcast_poll_failed": {
+      "title": "Solcast solar forecast update failed",
+      "description": "GridIQ could not refresh Solcast forecasts ({error}). Check your Solcast daily API call limit or API key in the Solcast integration. GridIQ continues using cached forecasts and clears this notice on the next successful refresh."
+    },
+    "baseline_restore_pending": {
+      "title": "Inverter settings restore waiting to confirm ({backend})",
+      "description": "GridIQ is retrying to restore your original inverter settings ({pending_fields}) after Stop or Shadow Mode because the inverter was offline or did not confirm the write yet. Check your inverter connection — this notice clears automatically once verified."
     }
   }
 }

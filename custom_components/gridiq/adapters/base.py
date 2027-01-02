@@ -274,6 +274,7 @@ class InverterIntent:
     restore_work_mode: str | None = None
     restore_extras: dict[str, Any] | None = None
     pv_curtailment_active: bool = False
+    failsafe_minutes: int | None = None
     reason: str = ""
     verify_after_write: bool = True
 

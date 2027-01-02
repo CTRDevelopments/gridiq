@@ -58,6 +58,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _GSP_LOOKUP_URL = "https://api.octopus.energy/v1/industry/grid-supply-points/"
 _AGILE_FORECAST_URL = "https://agileforecast.co.uk/api/{region}/?hours=72&high_low=true"
+_AGILE_PREDICT_URL = "https://agilepredict.com/api/{region}?days=3&high_low=true"
 
 _HTTP_TIMEOUT = aiohttp.ClientTimeout(total=15)
 _PRODUCT_LIST_TTL_SEC = 86400  # 24h cache for /v1/products/ catalog
@@ -437,38 +438,54 @@ async def _async_fetch_agile_forecast(
     ):
         return existing
 
-    url = _AGILE_FORECAST_URL.format(region=region)
-    payload = await _async_get_json(session, url)
-    prices: list[dict[str, Any]] = []
+    def _parse_agile_payload(raw_obj: Any) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        raw_prices = (
+            raw_obj[0].get("prices")
+            if isinstance(raw_obj, list) and raw_obj and isinstance(raw_obj[0], dict)
+            else (raw_obj.get("prices") if isinstance(raw_obj, dict) else None)
+        )
+        if not isinstance(raw_prices, list):
+            return out
+        for item in raw_prices:
+            if not isinstance(item, dict):
+                continue
+            dt_str = item.get("date_time")
+            pred = item.get("agile_pred")
+            if not dt_str or pred is None:
+                continue
+            try:
+                entry: dict[str, Any] = {
+                    "date_time": str(dt_str),
+                    "agile_pred": round(float(pred), 2),
+                }
+                if item.get("agile_low") is not None:
+                    entry["agile_low"] = round(float(item["agile_low"]), 2)
+                if item.get("agile_high") is not None:
+                    entry["agile_high"] = round(float(item["agile_high"]), 2)
+                if item.get("export_pred") is not None:
+                    entry["export_pred"] = round(float(item["export_pred"]), 2)
+                out.append(entry)
+            except (ValueError, TypeError):
+                continue
+        return out
 
-    if isinstance(payload, list) and payload and isinstance(payload[0], dict):
-        raw_prices = payload[0].get("prices")
-        if isinstance(raw_prices, list):
-            for item in raw_prices:
-                if not isinstance(item, dict):
-                    continue
-                dt_str = item.get("date_time")
-                pred = item.get("agile_pred")
-                if not dt_str or pred is None:
-                    continue
-                try:
-                    entry: dict[str, Any] = {
-                        "date_time": str(dt_str),
-                        "agile_pred": round(float(pred), 2),
-                    }
-                    if item.get("agile_low") is not None:
-                        entry["agile_low"] = round(float(item["agile_low"]), 2)
-                    if item.get("agile_high") is not None:
-                        entry["agile_high"] = round(float(item["agile_high"]), 2)
-                    prices.append(entry)
-                except (ValueError, TypeError):
-                    continue
+    source_name = "agileforecast"
+    prices = _parse_agile_payload(
+        await _async_get_json(session, _AGILE_FORECAST_URL.format(region=region))
+    )
+    if not prices:
+        source_name = "agilepredict"
+        prices = _parse_agile_payload(
+            await _async_get_json(session, _AGILE_PREDICT_URL.format(region=region))
+        )
 
     if not prices:
         return existing if isinstance(existing, dict) else None
 
     record = {
         "region": region,
+        "source": source_name,
         "fetched_ts": now_ts,
         "fetched_at": dt_util.now().strftime("%H:%M"),
         "prices": prices,
@@ -501,7 +518,10 @@ async def async_refresh_tariff_cache(
         exp_spec = get_product(pairing.export_product_id)
         unique_products[imp_spec.product_id] = imp_spec
         unique_products[exp_spec.product_id] = exp_spec
-        if imp_spec.product_id == "octopus_agile_import":
+        if (
+            imp_spec.product_id == "octopus_agile_import"
+            or exp_spec.product_id == "octopus_agile_export"
+        ):
             needs_agile_forecast = True
 
     # Always keep regional Flexible Octopus (SVT) fresh as the timing-invariant savings benchmark
@@ -599,6 +619,54 @@ def _evaluate_agile_forecast_slots(
         if dt_obj is not None and pred is not None:
             key = dt_obj.replace(minute=(dt_obj.minute // 30) * 30, second=0, microsecond=0)
             lookup[key] = float(pred)
+
+    for idx in range(num_slots):
+        slot_dt = start_sim_dt + datetime.timedelta(minutes=30 * idx)
+        if slot_dt in lookup:
+            slots[idx] = lookup[slot_dt]
+    return slots
+
+
+def _evaluate_agile_export_forecast_slots(
+    record: dict[str, Any] | None,
+    start_sim_dt: datetime.datetime,
+    num_slots: int = 96,
+) -> list[float | None]:
+    """Map cached Agile forecast timestamps onto Outgoing Agile export estimates (p/kWh)."""
+    slots: list[float | None] = [None] * num_slots
+    if not isinstance(record, dict):
+        return slots
+    prices = record.get("prices")
+    if not isinstance(prices, list):
+        return slots
+
+    lookup: dict[datetime.datetime, float] = {}
+    for item in prices:
+        if not isinstance(item, dict):
+            continue
+        dt_obj = _parse_iso_to_local_naive(item.get("date_time"))
+        if dt_obj is None:
+            continue
+        key = dt_obj.replace(minute=(dt_obj.minute // 30) * 30, second=0, microsecond=0)
+        if item.get("export_pred") is not None:
+            try:
+                lookup[key] = round(float(item["export_pred"]), 2)
+                continue
+            except (TypeError, ValueError):
+                pass
+        pred_imp = item.get("agile_pred")
+        if pred_imp is None:
+            continue
+        try:
+            imp_p = float(pred_imp)
+            in_peak = 16 <= key.hour < 19
+            if in_peak:
+                est_exp = max(0.0, (imp_p - 12.0) * 0.55 + 9.0)
+            else:
+                est_exp = max(0.0, imp_p * 0.45)
+            lookup[key] = round(est_exp, 2)
+        except (TypeError, ValueError):
+            continue
 
     for idx in range(num_slots):
         slot_dt = start_sim_dt + datetime.timedelta(minutes=30 * idx)
@@ -839,6 +907,15 @@ def resolve_pairing_rates(
         if enable_agile_forecast and imp_spec.product_id == "octopus_agile_import"
         else [None] * num_slots
     )
+    forecast_exp = (
+        _evaluate_agile_export_forecast_slots(
+            rate_cache.get(f"agile_forecast__{norm_region}"),
+            start_sim_dt,
+            num_slots,
+        )
+        if enable_agile_forecast and exp_spec.product_id == "octopus_agile_export"
+        else [None] * num_slots
+    )
 
     fb_imp, fb_op_mask = _build_fallback_slots(imp_spec, start_sim_dt, num_slots)
     fb_exp, _ = _build_fallback_slots(exp_spec, start_sim_dt, num_slots)
@@ -895,6 +972,7 @@ def resolve_pairing_rates(
     used_kraken_exp = False
     used_ha_exp = False
     used_manual_exp = False
+    forecast_exp_slots_count = 0
 
     for idx in range(num_slots):
         slot_dt = start_sim_dt + datetime.timedelta(minutes=30 * idx)
@@ -920,6 +998,10 @@ def resolve_pairing_rates(
             final_exp.append(round(float(kraken_exp[idx]), 3))
             conf_exp_mask.append(True)
             used_kraken_exp = True
+        elif forecast_exp[idx] is not None:
+            final_exp.append(round(float(forecast_exp[idx]), 3))
+            conf_exp_mask.append(False)
+            forecast_exp_slots_count += 1
         elif idx >= 48 and conf_exp_mask[idx - 48]:
             final_exp.append(final_exp[idx - 48])
             conf_exp_mask.append(exp_spec.tariff_type != TariffType.DYNAMIC)
@@ -946,7 +1028,11 @@ def resolve_pairing_rates(
         else (
             "manual"
             if used_manual_exp
-            else ("kraken_live" if used_kraken_exp else "fallback")
+            else (
+                "kraken_live"
+                if used_kraken_exp
+                else ("agile_forecast" if forecast_exp_slots_count > 0 else "fallback")
+            )
         )
     )
 

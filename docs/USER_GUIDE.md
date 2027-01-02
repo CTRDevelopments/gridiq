@@ -640,6 +640,12 @@ Configure up to **4 appliances** under **Configure → Smart Loads → Forward-S
 
 ---
 
+### Native Home Assistant Repairs, Agile Forecast Fallback, Per-Programme 15m Curves & Hardware Expiring Timers
+* **Native Home Assistant Repairs (`Settings → System → Repairs`):** GridIQ automatically raises actionable Repair notices for rejected Axle VPP tokens (`HTTP 401/403`), sustained offline inverter sensors, Solcast forecast refresh errors, and pending inverter baseline restores — and clears each notice automatically the moment normal operation returns.
+* **Dual-Source Pre-16:00 Agile Forecasting:** When **Enable Agile Price Forecast** is ticked under **Configure → Tariffs, Region & Forecasts**, GridIQ fetches free Day-2 predictions for both **Octopus Agile Import** and **Outgoing Agile Export** from `agileforecast.co.uk` with automatic fallback to `agilepredict.com`, switching to confirmed Octopus Kraken rates as soon as they publish at `16:00`.
+* **Agenda Programme Picker & Per-Programme 15-Min Curves (Zero Scripts):** Map any standard `select.*` or `input_select.*` programme entity (such as **Miele Mobile Control** `Program`, **Home Connect** `Selected Program`, or **SmartThings**) under an appliance slot to pick your cycle straight from the **Agenda** card. GridIQ automatically swaps to that programme's 15-minute power curve (matching smart defaults, custom edits, or passive Shelly learned cycles per programme) and writes the chosen programme right before pressing Start. Mapping a machine's **`Status`** sensor also detects `Programmed` / `Waiting to start` / `Delayed` states hands-free.
+* **Opt-In Hardware Expiring Hold Timer (`45 / 60 / 90 min`):** Under **Configure → Inverter, Battery & Grid**, enable **Hardware Expiring Hold Timer** on supported inverters (SolarEdge, SolaX, GivEnergy, LuxPower/EG4, FoxESS charge periods) so active forced charge/export windows expire back to Self-Use automatically if Home Assistant loses power mid-slot.
+
 ## 12. Actions / Services
 
 ### Standard Services
