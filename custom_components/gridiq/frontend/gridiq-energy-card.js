@@ -13133,7 +13133,7 @@ export function registerEnergyCard(shared) {
               </div>
             </div>
             <div style="font-size:10.5px;color:var(--giq-text-mid);margin-bottom:6px;">
-              Window ${this._escHtml(a.earliest_start)}–${this._escHtml(a.latest_finish)} · <strong>${this._escHtml(a.status)}</strong>${Number(a.savings_p || 0) > 0 ? ` · Est. ${Number(a.est_cost_p || 0).toFixed(0)}p (saves ~${Number(a.savings_p).toFixed(0)}p vs now)` : ''} · Dashed outline = preset, boxes below = editable 15-min kWh
+              Window ${this._escHtml(a.earliest_start)}–${this._escHtml(a.latest_finish)} · <strong>${this._escHtml(a.status)}</strong>${a.event_tag ? ` · <span style="color:var(--giq-green-txt);font-weight:700;">⚡ ${this._escHtml(a.event_tag)}</span>` : ''}${Number(a.savings_p || 0) > 0 ? ` · Est. ${Number(a.est_cost_p || 0).toFixed(0)}p (saves ~${Number(a.savings_p).toFixed(0)}p vs now)` : ''} · Dashed outline = preset, boxes below = editable 15-min kWh
             </div>
             <div style="display:flex;gap:4px;overflow-x:auto;padding-bottom:2px;" data-def-bars-wrap="${this._escHtml(a.slot_id)}">${barsHtml}</div>
           </div>`;

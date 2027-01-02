@@ -507,6 +507,48 @@ def _expand_rates_to_192(vals: list[float], *, src_slot_min: int, fallback: floa
     return out[:192]
 
 
+def _expand_bools_to_192(vals: list[bool] | None, *, src_slot_min: int) -> list[bool]:
+    """Expand 96×30m or 192×15m boolean event masks to 192×15-minute slots."""
+    if not vals:
+        return [False] * 192
+    if src_slot_min == 15 and len(vals) >= 192:
+        return [bool(vals[i]) for i in range(192)]
+    out: list[bool] = []
+    if src_slot_min == 30 and len(vals) >= 96:
+        for i in range(96):
+            b = bool(vals[i])
+            out.append(b)
+            out.append(b)
+        return out
+    factor = max(1, 192 // max(1, len(vals)))
+    for v in vals:
+        out.extend([bool(v)] * factor)
+    while len(out) < 192:
+        out.append(False)
+    return out[:192]
+
+
+def _expand_labels_to_192(vals: list[str] | None, *, src_slot_min: int) -> list[str]:
+    """Expand 96×30m or 192×15m event label arrays to 192×15-minute slots."""
+    if not vals:
+        return [""] * 192
+    if src_slot_min == 15 and len(vals) >= 192:
+        return [str(vals[i] or "") for i in range(192)]
+    out: list[str] = []
+    if src_slot_min == 30 and len(vals) >= 96:
+        for i in range(96):
+            s = str(vals[i] or "")
+            out.append(s)
+            out.append(s)
+        return out
+    factor = max(1, 192 // max(1, len(vals)))
+    for v in vals:
+        out.extend([str(v or "")] * factor)
+    while len(out) < 192:
+        out.append("")
+    return out[:192]
+
+
 def _expand_energy_to_192(vals: list[float], *, src_slot_min: int) -> list[float]:
     if src_slot_min == 15 and len(vals) >= 192:
         return [max(0.0, float(vals[i])) for i in range(192)]
@@ -531,8 +573,18 @@ def schedule_deferrable_appliances(
     base_load_kwh_slots: list[float],
     slot_minutes: int = 30,
     fuse_soft_phase_kw: float | None = None,
+    free_session_slots: list[bool] | None = None,
+    intelligent_slots: list[bool] | None = None,
+    flex_export_bonus_p_slots: list[float] | None = None,
+    supports_smart_slots: bool = False,
+    flex_event_labels: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Find optimal 15-minute start slots for all active/queued deferrable appliances across 48h."""
+    """Find optimal 15-minute start slots for all active/queued deferrable appliances across 48h.
+
+    Overlays Free Electricity / Power Up / Axle Import (`0.0p`), Octopus Intelligent Go / Supplier Smart Slots
+    (`min_imp_p`), and Saving Sessions / Power Down / Axle VPP Export opportunity costs (`export_p + bonus_p`)
+    so even partial overlap aligns heavy heating spikes into cheap/free slots and avoids export events.
+    """
     apps = get_configured_deferrable_appliances(coordinator.config)
     num_out_slots = 192 if int(slot_minutes) == 15 else 96
     load_add_out = [0.0] * num_out_slots
@@ -543,8 +595,36 @@ def schedule_deferrable_appliances(
 
     now_naive = now.replace(tzinfo=None, microsecond=0)
     start_naive = start_sim_dt.replace(tzinfo=None, microsecond=0)
-    imp_192 = _expand_rates_to_192(import_p_slots, src_slot_min=slot_minutes, fallback=25.0)
-    exp_192 = _expand_rates_to_192(export_p_slots, src_slot_min=slot_minutes, fallback=12.0)
+    raw_imp_192 = _expand_rates_to_192(import_p_slots, src_slot_min=slot_minutes, fallback=25.0)
+    raw_exp_192 = _expand_rates_to_192(export_p_slots, src_slot_min=slot_minutes, fallback=12.0)
+    free_192 = _expand_bools_to_192(free_session_slots, src_slot_min=slot_minutes)
+    intel_192 = _expand_bools_to_192(intelligent_slots, src_slot_min=slot_minutes)
+    bonus_192 = (
+        _expand_rates_to_192(flex_export_bonus_p_slots, src_slot_min=slot_minutes, fallback=0.0)
+        if flex_export_bonus_p_slots
+        else [0.0] * 192
+    )
+    ev_lbl_192 = _expand_labels_to_192(flex_event_labels, src_slot_min=slot_minutes)
+    min_base_imp_p = min(raw_imp_192[:96]) if raw_imp_192 else 7.0
+
+    # Event-adjusted effective import & export marginal rates matching simulator.py DP physics
+    imp_192: list[float] = []
+    exp_192: list[float] = []
+    for q in range(192):
+        b_p = max(0.0, float(bonus_192[q]))
+        eff_e = raw_exp_192[q] + b_p
+        if free_192[q]:
+            eff_i = 0.0
+        elif supports_smart_slots and intel_192[q]:
+            eff_i = min(raw_imp_192[q], min_base_imp_p)
+        else:
+            eff_i = raw_imp_192[q]
+        if b_p > 0.0:
+            # During Saving Sessions / Power Down / Axle VPP Export, running a load steals rewarded export
+            eff_i = max(eff_i, eff_e)
+        imp_192.append(eff_i)
+        exp_192.append(eff_e)
+
     sol_192 = _expand_energy_to_192(solar_kwh_slots, src_slot_min=slot_minutes)
     base_192 = _expand_energy_to_192(base_load_kwh_slots, src_slot_min=slot_minutes)
 
@@ -656,6 +736,35 @@ def schedule_deferrable_appliances(
         )
         savings_p = round(max(0.0, run_now_cost_p - best_cost_p), 1)
 
+        # Classify why this slot won (Free Energy / IOG Smart Slot / Solar Surplus) & % of cycle kWh captured
+        tot_cycle_kwh = max(0.001, float(prof["total_kwh"]))
+        free_kwh = 0.0
+        intel_kwh = 0.0
+        solar_kwh = 0.0
+        matched_lbl = ""
+        for j, q_idx in enumerate(chosen_indices):
+            step_e = steps[j] if j < len(steps) else (prof["total_kwh"] / max(1, n_steps))
+            if free_192[q_idx]:
+                free_kwh += step_e
+                if not matched_lbl and ev_lbl_192[q_idx]:
+                    matched_lbl = ev_lbl_192[q_idx]
+            elif supports_smart_slots and intel_192[q_idx]:
+                intel_kwh += step_e
+            rem_s = max(0.0, sol_192[q_idx] - (base_192[q_idx] + scheduled_add_192[q_idx]))
+            solar_kwh += min(step_e, rem_s)
+
+        event_tag = ""
+        event_kwh_pct = 0
+        if free_kwh >= 0.05:
+            event_kwh_pct = min(100, int(round((free_kwh / tot_cycle_kwh) * 100.0)))
+            event_tag = f"{matched_lbl or 'Free Energy'} ({event_kwh_pct}% of load)"
+        elif intel_kwh >= 0.05:
+            event_kwh_pct = min(100, int(round((intel_kwh / tot_cycle_kwh) * 100.0)))
+            event_tag = f"Smart Charge Slot ({event_kwh_pct}% of load)"
+        elif solar_kwh >= tot_cycle_kwh * 0.40:
+            event_kwh_pct = min(100, int(round((solar_kwh / tot_cycle_kwh) * 100.0)))
+            event_tag = f"Solar Surplus ({event_kwh_pct}% of load)"
+
         if should_schedule and chosen_indices:
             queued_count += 1
             for j, q_idx in enumerate(chosen_indices):
@@ -708,6 +817,8 @@ def schedule_deferrable_appliances(
                 "est_cost_p": round(best_cost_p, 1),
                 "run_now_cost_p": round(run_now_cost_p, 1),
                 "savings_p": savings_p,
+                "event_tag": event_tag,
+                "event_kwh_pct": event_kwh_pct,
                 "scheduled_slots_15m": chosen_indices if should_schedule else [],
                 "profile": prof,
             }
@@ -779,9 +890,10 @@ async def async_execute_deferrable_appliances(
                     shift_min = 0.0
                 if shift_min >= DEF_NOTIFY_SHIFT_THRESHOLD_MIN and (now_m - last_notif_m) >= DEF_NOTIFY_SHIFT_COOLDOWN_S:
                     sav = float(row.get("savings_p") or 0.0)
+                    ev_note = f"{row['event_tag']} · " if row.get("event_tag") else ""
                     msg = (
                         f"{app.name} best start moved from {prev_dt.strftime('%H:%M')} → {best_s.strftime('%H:%M')} "
-                        f"(est. {row['est_cost_p']:.0f}p · saves ~{sav:.0f}p vs. running now)."
+                        f"({ev_note}est. {row['est_cost_p']:.0f}p · saves ~{sav:.0f}p vs. running now)."
                     )
                     await _async_notify_appliance(
                         coordinator,
@@ -899,8 +1011,9 @@ async def async_queue_deferrable_appliance(
             if float(row.get("delay_hrs") or 0.0) >= 0.25
             else "start now"
         )
+        ev_note = f"{row['event_tag']} · " if row.get("event_tag") else ""
         msg = (
-            f"Best start for {app.name}: {row['best_start_label']} ({delay_txt} · "
+            f"Best start for {app.name}: {row['best_start_label']} ({delay_txt} · {ev_note}"
             f"est. {row['est_cost_p']:.0f}p, saves ~{row['savings_p']:.0f}p vs. running now)."
         )
         await _async_notify_appliance(

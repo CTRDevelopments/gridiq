@@ -2885,6 +2885,11 @@ async def async_run_simulation(
             base_load_kwh_slots=load_horizon,
             slot_minutes=active_slot_min,
             fuse_soft_phase_kw=_def_pa_soft,
+            free_session_slots=free_session_horizon,
+            intelligent_slots=intelligent_slot_horizon,
+            flex_export_bonus_p_slots=flex_export_bonus_p_horizon,
+            supports_smart_slots=bool(active_rates.supports_smart_slots),
+            flex_event_labels=flex_event_labels,
         )
         _def_adds = _def_res.get("load_add_slots") or []
         for idx_d in range(min(num_slots, len(_def_adds))):

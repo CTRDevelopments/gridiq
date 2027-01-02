@@ -11112,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.9.0-beta.10"
+    assert manifest["version"] == VERSION == "0.9.0-beta.11"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11280,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.10"
+    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.11"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11311,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.9.0-beta.10"
+    assert report.bundle_version == "0.9.0-beta.11"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11321,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.10"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.11"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.9.0-beta.10"
+    assert wrapped_report.bundle_version == "0.9.0-beta.11"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.9.0-beta.10"
+    assert sample_report.bundle_version == "0.9.0-beta.11"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-554%20passing" in rm_txt
+    assert "pytest-558%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-554%20passing" in rm_txt
+    assert "pytest-558%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-554%20passing" in rm_txt
+    assert "pytest-558%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-554%20passing" in rm_txt
+    assert "pytest-558%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-554%20passing" in rm_txt
+    assert "pytest-558%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22127,7 +22127,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MIGRATING_TO_GRIDIQ.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.9.0-beta.10" in mv_txt
+    assert "v0.9.0-beta.11" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22279,7 +22279,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.9.0-beta.10" in mv
+    assert "v0.9.0-beta.11" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -29080,6 +29080,180 @@ def test_v090_beta10_docs_and_readme_badge_parity() -> None:
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
 
     assert "15-min presets + passive Shelly cycle learning" in cmp_md
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm_md
+    assert f"**{actual_tests} `pytest` tests**" in rm_md
+
+
+# =============================================================================
+# V0.9.0-BETA.11: DEFERRABLE APPLIANCES OVERLAY WITH IOG SMART SLOTS (PARTIAL-
+#                 SLOT HEAVY-SPIKE ALIGNMENT), FREE ELECTRICITY / POWER UP, AND
+#                 OCTOPUS POWER DOWN / AXLE VPP EXPORT AVOIDANCE
+# =============================================================================
+
+
+def test_v090_beta11_deferrable_aligns_heavy_dishwasher_spike_into_partial_1h_iog_smart_slot(
+    fake_hass: Any,
+) -> None:
+    """Even when a 3-hour Eco Dishwasher cannot finish inside a 1-hour IOG Smart Slot (19:00-20:00), GridIQ aligns its heavy 0.38 kWh heating spike inside the 7p slot."""
+    from custom_components.gridiq.const import (
+        CONF_DEF_APP1_EARLIEST_START,
+        CONF_DEF_APP1_LATEST_FINISH,
+        CONF_DEF_APP1_MODE,
+        CONF_DEF_APP1_NAME,
+        CONF_DEF_APP1_PRESET,
+        CONF_DEF_APP1_RECURRING,
+        DEF_MODE_NOTIFY_ONLY,
+    )
+    from custom_components.gridiq.engines.deferrable_loads import schedule_deferrable_appliances
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_DEF_APP1_NAME: "Dishwasher",
+            CONF_DEF_APP1_PRESET: "dishwasher_eco",  # 3h cycle: heavy 0.38 kWh spike at step 1 (min 15-30)!
+            CONF_DEF_APP1_MODE: DEF_MODE_NOTIFY_ONLY,
+            CONF_DEF_APP1_EARLIEST_START: "15:00",
+            CONF_DEF_APP1_LATEST_FINISH: "22:30",  # Daytime/evening window (cannot wait for 00:30 overnight)
+            CONF_DEF_APP1_RECURRING: True,
+        },
+    )
+    start_dt = datetime.datetime(2027, 1, 2, 0, 0, 0)
+    now_dt = datetime.datetime(2027, 1, 2, 15, 0, 0)
+    # Standard IOG tariff: 7p overnight (00:30-05:30 -> slots 1..10), 28p daytime
+    imp_96 = [7.0 if (1 <= i <= 10 or 49 <= i <= 58) else 28.0 for i in range(96)]
+    # 1-hour ad-hoc daytime IOG Smart Slot: 19:00-20:00 -> half-hour slots 38 & 39!
+    intel_96 = [i in (38, 39) for i in range(96)]
+
+    res = schedule_deferrable_appliances(
+        coord,
+        start_sim_dt=start_dt,
+        now=now_dt,
+        import_p_slots=imp_96,
+        export_p_slots=[15.0] * 96,
+        solar_kwh_slots=[0.0] * 96,
+        base_load_kwh_slots=[0.3] * 96,
+        slot_minutes=30,
+        intelligent_slots=intel_96,
+        supports_smart_slots=True,
+    )
+    row = res["appliances"][0]
+    # Starting at 18:45 or 19:00 captures the big 0.38 kWh heating spike inside 19:00-20:00 (saving ~10p+ vs 15:00!)
+    assert row["best_start_label"] in ("18:45", "19:00")
+    assert "Smart Charge Slot" in row["event_tag"]
+    assert row["event_kwh_pct"] >= 40
+    assert row["savings_p"] >= 8.0
+
+
+def test_v090_beta11_deferrable_jumps_into_free_electricity_power_up_session(
+    fake_hass: Any,
+) -> None:
+    """Queued washing machine jumps into a 1-hour Octopus Free Electricity / Power Up (0.0p) window and surfaces the event label."""
+    from custom_components.gridiq.const import (
+        CONF_DEF_APP1_EARLIEST_START,
+        CONF_DEF_APP1_LATEST_FINISH,
+        CONF_DEF_APP1_MODE,
+        CONF_DEF_APP1_NAME,
+        CONF_DEF_APP1_PRESET,
+        CONF_DEF_APP1_RECURRING,
+        DEF_MODE_NOTIFY_ONLY,
+    )
+    from custom_components.gridiq.engines.deferrable_loads import schedule_deferrable_appliances
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_DEF_APP1_NAME: "Washing Machine",
+            CONF_DEF_APP1_PRESET: "washer_30_40",  # 2h cycle, big 0.42 kWh spike at min 15-30
+            CONF_DEF_APP1_MODE: DEF_MODE_NOTIFY_ONLY,
+            CONF_DEF_APP1_EARLIEST_START: "09:00",
+            CONF_DEF_APP1_LATEST_FINISH: "18:00",
+            CONF_DEF_APP1_RECURRING: True,
+        },
+    )
+    # 13:00-14:00 Free Electricity (slots 26, 27)
+    free_96 = [i in (26, 27) for i in range(96)]
+    labels_96 = ["Octopus Free Electricity" if i in (26, 27) else "" for i in range(96)]
+    res = schedule_deferrable_appliances(
+        coord,
+        start_sim_dt=datetime.datetime(2027, 1, 2, 0, 0, 0),
+        now=datetime.datetime(2027, 1, 2, 9, 0, 0),
+        import_p_slots=[28.0] * 96,
+        export_p_slots=[15.0] * 96,
+        solar_kwh_slots=[0.0] * 96,
+        base_load_kwh_slots=[0.3] * 96,
+        slot_minutes=30,
+        free_session_slots=free_96,
+        flex_event_labels=labels_96,
+    )
+    row = res["appliances"][0]
+    assert row["best_start_label"] in ("12:45", "13:00")
+    assert "Octopus Free Electricity" in row["event_tag"]
+    assert row["event_kwh_pct"] >= 60
+    assert row["savings_p"] >= 14.0
+
+
+def test_v090_beta11_deferrable_steers_away_from_axle_vpp_or_saving_session_export_window(
+    fake_hass: Any,
+) -> None:
+    """When an Axle VPP Export / Octopus Saving Session bonus (+100p/kWh) occurs at 16:30-17:30, GridIQ steers a queued appliance completely out of that window."""
+    from custom_components.gridiq.const import (
+        CONF_DEF_APP1_EARLIEST_START,
+        CONF_DEF_APP1_LATEST_FINISH,
+        CONF_DEF_APP1_MODE,
+        CONF_DEF_APP1_NAME,
+        CONF_DEF_APP1_PRESET,
+        CONF_DEF_APP1_RECURRING,
+        DEF_MODE_NOTIFY_ONLY,
+    )
+    from custom_components.gridiq.engines.deferrable_loads import schedule_deferrable_appliances
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_DEF_APP1_NAME: "Quick Dishwasher",
+            CONF_DEF_APP1_PRESET: "dishwasher_quick",  # 1h cycle (4 × 15m)
+            CONF_DEF_APP1_MODE: DEF_MODE_NOTIFY_ONLY,
+            CONF_DEF_APP1_EARLIEST_START: "16:30",
+            CONF_DEF_APP1_LATEST_FINISH: "19:00",
+            CONF_DEF_APP1_RECURRING: True,
+        },
+    )
+    # Base tariff is flat 28p across 16:30-19:00, EXCEPT Axle VPP Export bonus (+100p/kWh) at 16:30-17:30 (slots 33, 34)!
+    bonus_96 = [100.0 if i in (33, 34) else 0.0 for i in range(96)]
+    res = schedule_deferrable_appliances(
+        coord,
+        start_sim_dt=datetime.datetime(2027, 1, 2, 0, 0, 0),
+        now=datetime.datetime(2027, 1, 2, 16, 30, 0),
+        import_p_slots=[28.0] * 96,
+        export_p_slots=[15.0] * 96,
+        solar_kwh_slots=[0.0] * 96,
+        base_load_kwh_slots=[0.3] * 96,
+        slot_minutes=30,
+        flex_export_bonus_p_slots=bonus_96,
+    )
+    row = res["appliances"][0]
+    # Must wait until 17:30 (right after the rewarded export window ends!) instead of starting at 16:30
+    assert row["best_start_label"] == "17:30"
+    assert row["savings_p"] >= 60.0
+
+
+def test_v090_beta11_simulator_event_overlay_wiring_and_readme_badge_parity() -> None:
+    """simulator.py passes free_session_horizon, intelligent_slot_horizon, flex_export_bonus_p_horizon, and supports_smart_slots to schedule_deferrable_appliances, and README badge matches."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    sim_py = (root_dir / "custom_components" / "gridiq" / "engines" / "simulator.py").read_text(encoding="utf-8")
+    rm_md = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+
+    for tok in (
+        "free_session_slots=free_session_horizon",
+        "intelligent_slots=intelligent_slot_horizon",
+        "flex_export_bonus_p_slots=flex_export_bonus_p_horizon",
+        "supports_smart_slots=bool(active_rates.supports_smart_slots)",
+    ):
+        assert tok in sim_py, f"Missing {tok!r} in simulator.py"
+
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm_md
     assert f"**{actual_tests} `pytest` tests**" in rm_md

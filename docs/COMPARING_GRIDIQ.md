@@ -2,7 +2,7 @@
 
 > **Docs Navigation:** [Overview](../README.md) · [Quick-Start Guide](QUICK_START.md) · **Comparing GridIQ (this page)** · [Migrating to GridIQ](MIGRATING_TO_GRIDIQ.md) · [Full User Guide](USER_GUIDE.md) · [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md)
 
-Every home energy optimization tool makes real engineering trade-offs. Below is an honest side-by-side matrix of what **GridIQ (`v0.9.0-beta.10`)** does today — including areas where **Predbat**, **EMHASS**, or **evcc** currently have capabilities GridIQ has not yet built.
+Every home energy optimization tool makes real engineering trade-offs. Below is an honest side-by-side matrix of what **GridIQ (`v0.9.0-beta.11`)** does today — including areas where **Predbat**, **EMHASS**, or **evcc** currently have capabilities GridIQ has not yet built.
 
 ---
 
