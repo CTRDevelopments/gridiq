@@ -452,12 +452,24 @@ def _read_programme_select(
         return None, []
     attrs = st.attributes or {}
     raw_opts = attrs.get("options")
-    opts = [str(o) for o in raw_opts if o is not None] if isinstance(raw_opts, (list, tuple)) else []
     cur = str(st.state).strip()
     if cur.lower() in ("", "unknown", "unavailable", "none"):
         cur_val = None
     else:
         cur_val = cur
+    opts: list[str] = []
+    seen_opts: set[str] = set()
+    if isinstance(raw_opts, (list, tuple)):
+        for o in raw_opts:
+            if o is None:
+                continue
+            s = str(o).strip()
+            if not s or s in seen_opts:
+                continue
+            if s.lower() == "program 0 (0)" and s != cur_val:
+                continue
+            seen_opts.add(s)
+            opts.append(s)
     return cur_val, opts
 
 

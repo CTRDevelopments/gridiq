@@ -3675,8 +3675,9 @@ export function registerEnergyCard(shared) {
         .def-badge.event { background: rgba(34, 197, 94, 0.14); color: var(--giq-green-txt); border-color: rgba(34, 197, 94, 0.32); }
         .def-badge.running { background: rgba(56, 189, 248, 0.16); color: var(--giq-cyan-txt); border-color: rgba(56, 189, 248, 0.38); }
         .def-actions { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-        .def-select { font-family: inherit; font-size: 11px; font-weight: 600; padding: 4px 20px 4px 9px; border-radius: 999px; background: var(--giq-surf-1); color: var(--giq-ink); border: 1px solid var(--giq-bdr-2); cursor: pointer; outline: none; width: auto; min-width: 0; }
+        .def-select { font-family: inherit; font-size: 11px; font-weight: 600; padding: 4px 20px 4px 9px; border-radius: 999px; background-color: var(--giq-popover-bg); color: var(--giq-ink); border: 1px solid var(--giq-bdr-2); cursor: pointer; outline: none; width: auto; min-width: 0; }
         .def-select:hover, .def-select:focus { border-color: rgba(56, 189, 248, 0.55); }
+        .def-select option, .def-select optgroup, .ctrl-select option, .ctrl-select optgroup { background-color: var(--giq-popover-bg); color: var(--giq-ink); }
         .def-btn, .pill-btn { font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1.2; padding: 5px 10px; border-radius: 999px; background: var(--giq-surf-1); color: var(--giq-ink); border: 1px solid var(--giq-bdr-2); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease; white-space: nowrap; }
         .def-btn:hover, .pill-btn:hover { background: var(--giq-surf-3); border-color: var(--giq-ink); }
         .def-btn:active { transform: scale(0.98); }
@@ -11444,10 +11445,11 @@ export function registerEnergyCard(shared) {
         const winTxt = a.window_label || ((a.earliest_start === a.latest_finish || (a.earliest_start === '00:00' && a.latest_finish === '23:59')) ? 'Anytime (24h)' : `${a.earliest_start}–${a.latest_finish}`);
         const costTxt = `Est. ${Number(a.est_cost_p || 0).toFixed(0)}p${Number(a.savings_p || 0) > 0 ? ` (saves ~${Number(a.savings_p).toFixed(0)}p)` : ''}`;
         const liveProgSt = (a.programme_entity && this._hass && this._hass.states) ? this._hass.states[a.programme_entity] : null;
-        const progOpts = (liveProgSt && liveProgSt.attributes && Array.isArray(liveProgSt.attributes.options) && liveProgSt.attributes.options.length)
+        const curProg = a.selected_programme || (liveProgSt && !['unknown', 'unavailable', 'none', ''].includes(String(liveProgSt.state || '').toLowerCase()) ? String(liveProgSt.state) : '');
+        const rawProgOpts = (liveProgSt && liveProgSt.attributes && Array.isArray(liveProgSt.attributes.options) && liveProgSt.attributes.options.length)
           ? liveProgSt.attributes.options
           : (Array.isArray(a.programme_options) ? a.programme_options : []);
-        const curProg = a.selected_programme || (liveProgSt && !['unknown', 'unavailable', 'none', ''].includes(String(liveProgSt.state || '').toLowerCase()) ? String(liveProgSt.state) : '');
+        const progOpts = Array.from(new Set(rawProgOpts.map((o) => String(o == null ? '' : o).trim()).filter((s) => s && (s.toLowerCase() !== 'program 0 (0)' || s === String(curProg)))));
         const progSelHtml = progOpts.length
           ? `<select class="def-select" title="Select appliance programme (auto-updates 15m curve)" data-def-prog-slot="${this._escHtml(a.slot_id)}">${progOpts.map((opt) => `<option value="${this._escHtml(opt)}" ${String(opt) === String(curProg) ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>`
           : '';
@@ -13247,10 +13249,11 @@ export function registerEnergyCard(shared) {
             </div>`;
           }).join('');
           const liveProgL = (a.programme_entity && this._hass && this._hass.states) ? this._hass.states[a.programme_entity] : null;
-          const progOptsL = (liveProgL && liveProgL.attributes && Array.isArray(liveProgL.attributes.options) && liveProgL.attributes.options.length)
+          const curProgL = a.selected_programme || (liveProgL && !['unknown', 'unavailable', 'none', ''].includes(String(liveProgL.state || '').toLowerCase()) ? String(liveProgL.state) : '');
+          const rawProgOptsL = (liveProgL && liveProgL.attributes && Array.isArray(liveProgL.attributes.options) && liveProgL.attributes.options.length)
             ? liveProgL.attributes.options
             : (Array.isArray(a.programme_options) ? a.programme_options : []);
-          const curProgL = a.selected_programme || (liveProgL && !['unknown', 'unavailable', 'none', ''].includes(String(liveProgL.state || '').toLowerCase()) ? String(liveProgL.state) : '');
+          const progOptsL = Array.from(new Set(rawProgOptsL.map((o) => String(o == null ? '' : o).trim()).filter((s) => s && (s.toLowerCase() !== 'program 0 (0)' || s === String(curProgL)))));
           const progAttr = curProgL ? ` data-def-prog="${this._escHtml(curProgL)}"` : '';
           const progSelL = progOptsL.length
             ? `<select class="def-select" title="Switch programme 15-min curve" data-def-prog-slot="${this._escHtml(a.slot_id)}">${progOptsL.map((opt) => `<option value="${this._escHtml(opt)}" ${String(opt) === String(curProgL) ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>`

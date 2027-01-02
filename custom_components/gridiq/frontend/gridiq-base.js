@@ -2301,6 +2301,10 @@ export class GridIQBaseElement extends HTMLElement {
         padding: 6px 9px;
         font-size: 12.5px;
       }
+      .ctrl-select option, .ctrl-select optgroup {
+        background-color: var(--giq-popover-bg);
+        color: var(--giq-ink);
+      }
 
       .stepper { display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; gap: 6px; align-items: center; }
       .step-btn {

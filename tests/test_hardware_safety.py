@@ -29764,6 +29764,7 @@ def test_v090_beta13_frontend_inline_agenda_appliance_tag_programme_picker_and_s
         ">Queue (${this._escHtml(a.best_start_label || '—')})</button>",
         ">Save</button>",
         '<span class="def-badge learned">Auto-Scheduled</span>',
+        ".def-select option, .def-select optgroup, .ctrl-select option, .ctrl-select optgroup { background-color: var(--giq-popover-bg); color: var(--giq-ink); }",
     ):
         assert tok in ec_js, f"Missing {tok!r} in gridiq-energy-card.js"
 
