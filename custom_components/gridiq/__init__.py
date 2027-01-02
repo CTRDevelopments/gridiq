@@ -2308,6 +2308,33 @@ async def _ws_set_thermal_learning(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "gridiq/set_space_heating_pause",
+        vol.Optional("entry_id"): str,
+        vol.Required("pause"): bool,
+    }
+)
+@websocket_api.async_response
+async def _ws_set_space_heating_pause(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Safely pause or resume heat pump space heating on demand (e.g. Vaillant eBUS test)."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    if not coordinator.heat_pump_enabled:
+        connection.send_error(msg["id"], "heatpump_disabled", "Heat pump module is not enabled.")
+        return
+    from .engines.thermal_engine import async_set_space_heating_pause
+
+    res = await async_set_space_heating_pause(coordinator, pause=bool(msg["pause"]))
+    coordinator.async_set_updated_data(coordinator.data)
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "gridiq/set_coupled_thermal_execute",
         vol.Required("enabled"): bool,
         vol.Optional("entry_id"): str,
@@ -2508,6 +2535,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/bootstrap_thermal_learner", _ws_bootstrap_thermal_learner),
         ("gridiq/set_thermal_learning", _ws_set_thermal_learning),
         ("gridiq/set_coupled_thermal_execute", _ws_set_coupled_thermal_execute),
+        ("gridiq/set_space_heating_pause", _ws_set_space_heating_pause),
         ("gridiq/log_gen_service", _ws_log_gen_service),
         ("gridiq/get_plan_explainer_info", _ws_get_plan_explainer_info),
         ("gridiq/ask_plan_explainer", _ws_ask_plan_explainer),

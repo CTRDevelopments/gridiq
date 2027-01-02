@@ -86,6 +86,10 @@ from .chargers.generic_ha import AdvisoryChargerAdapter, GenericHAChargerAdapter
 from .chargers.anker_solix_ev import AnkerSolixV1ChargerAdapter
 from .chargers.hypervolt import HypervoltChargerAdapter
 from .chargers.tesla_wall_connector import TeslaWallConnectorChargerAdapter
+from .chargers.easee import EaseeChargerAdapter
+from .chargers.zaptec import ZaptecChargerAdapter
+from .chargers.wallbox import WallboxChargerAdapter
+from .chargers.go_e import GoEChargerAdapter
 from .chargers.myenergi_zappi import MyenergiZappiChargerAdapter
 from .chargers.ocpp import OCPPChargerAdapter
 from .chargers.ohme import OhmeChargerAdapter
@@ -173,6 +177,10 @@ _CHARGER_ADAPTERS: tuple[BaseChargerAdapter, ...] = (
     HypervoltChargerAdapter(),
     AnkerSolixV1ChargerAdapter(),
     TeslaWallConnectorChargerAdapter(),
+    EaseeChargerAdapter(),
+    ZaptecChargerAdapter(),
+    WallboxChargerAdapter(),
+    GoEChargerAdapter(),
     OCPPChargerAdapter(),
     GenericHAChargerAdapter(),
     AdvisoryChargerAdapter(),

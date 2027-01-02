@@ -170,6 +170,42 @@ export function registerThermalCard(shared) {
       const tType = String(adv.test_type);
       const isConfirming = this._calAdvConfirm === tType;
       const actLabel = this._escHtml(adv.action_label || 'Start Test');
+      const isDecayModal = isConfirming && tType === 'decay';
+      const isEbus = Boolean(adv.is_ebus || String(this._attr('predicted_hp', 'heatpump_backend', '')).toLowerCase() === 'vaillant_ebusd');
+      const sunsetTxt = this._escHtml(adv.sunset_label || 'sunset');
+      const sunriseTxt = this._escHtml(adv.sunrise_label || 'sunrise');
+      const dropVal = adv.predicted_temp_delta_c != null ? `~${Math.abs(Number(adv.predicted_temp_delta_c)).toFixed(1)}°C` : '~1.5°C';
+      const subHead = isEbus ? 'Vaillant Heat Pump (eBUS Integration)' : this._escHtml(adv.adapter_name || 'Heat Pump Controller');
+      const modalHtml = isDecayModal ? `
+        <div class="tcal-modal-backdrop" data-cal-adv-backdrop>
+          <div class="tcal-modal" role="dialog" aria-modal="true" aria-labelledby="tcal-decay-modal-title">
+            <div class="tcal-modal-head">
+              <div class="tcal-modal-head-left">
+                ${isEbus ? '<span class="tcal-ebus-badge">eBUS</span>' : '<span class="tcal-ebus-badge">HP</span>'}
+                <div>
+                  <div id="tcal-decay-modal-title" class="tcal-modal-title">Confirm Overnight Decay Test</div>
+                  <div class="tcal-modal-sub">${subHead}</div>
+                </div>
+              </div>
+              <button type="button" class="tcal-modal-x" data-cal-adv-cancel aria-label="Close">×</button>
+            </div>
+            <div class="tcal-modal-lead">
+              Arming this test will automatically turn off your ${isEbus ? 'Vaillant heat pump over eBUS' : 'heat pump space heating'} from sunset (${sunsetTxt}) until sunrise (${sunriseTxt}) to measure natural thermal decay.
+            </div>
+            <ul class="tcal-modal-list">
+              <li>Space heating paused ${isEbus ? 'over eBUS (ebusd) ' : ''}starting at sunset</li>
+              <li>Logs natural heat loss (Tau calibration) overnight</li>
+              <li>Heating automatically restored to normal at sunrise</li>
+              <li>Hot water schedules will remain unaffected</li>
+            </ul>
+            <div class="tcal-modal-warn">⚠ Space heating will be paused tonight. Estimated drop: ${this._escHtml(dropVal)}.</div>
+            <div class="tcal-modal-actions">
+              <button type="button" class="pill-btn" data-cal-adv-cancel>Cancel</button>
+              <button type="button" class="pill-btn tcal-modal-primary" data-cal-adv-run="${this._escHtml(tType)}" data-cal-adv-kind="${this._escHtml(adv.action_kind || 'button')}" data-cal-adv-key="${this._escHtml(adv.action_key || '')}">Arm &amp; Turn Off Heat Pump</button>
+            </div>
+          </div>
+        </div>
+      ` : '';
       return `
         <div class="alert alert-blue" style="align-items:flex-start;">
           <div class="alert-dot" style="margin-top:5px;"></div>
@@ -183,7 +219,7 @@ export function registerThermalCard(shared) {
               ${adv.window_label ? `<span class="pill-badge" style="font-size:11px;font-weight:600;padding:3px 10px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;background:var(--giq-surf-2);border:1px solid rgba(255,255,255,0.12);color:var(--giq-text-mid);">🕒 ${this._escHtml(adv.window_label)}</span>` : ''}
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;">
-              ${isConfirming ? `
+              ${isConfirming && !isDecayModal ? `
                 <button type="button" class="pill-btn" style="background:rgba(16,185,129,0.2);border-color:rgba(16,185,129,0.45);color:var(--giq-green-txt);" data-cal-adv-run="${this._escHtml(tType)}" data-cal-adv-kind="${this._escHtml(adv.action_kind || 'button')}" data-cal-adv-key="${this._escHtml(adv.action_key || '')}">Confirm ${actLabel}</button>
                 <button type="button" class="pill-btn" data-cal-adv-cancel>Cancel</button>
               ` : `
@@ -194,6 +230,7 @@ export function registerThermalCard(shared) {
             </div>
           </div>
         </div>
+        ${modalHtml}
       `;
     }
 
@@ -2853,8 +2890,24 @@ export function registerThermalCard(shared) {
         ? `<div class="tcal-shadow-note">Active override tests are disabled in <strong>Autonomous / Monitor-Only (Shadow Mode)</strong> so GridIQ never writes to your heat pump. Passive Learning above automatically learns HTC, Tau, and Emitter output from normal running.</div>`
         : '';
 
+      const calPausedNow = Boolean(this._isOn('cal_test_active'));
+      const pauseTestHtml = !caps.is_advisory_only && canDecay ? `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 11px;border-radius:10px;background:var(--giq-surf-2);border:1px solid var(--giq-bdr-1);margin-bottom:10px;">
+          <div style="font-size:11.5px;line-height:1.35;color:var(--giq-text-mid);">
+            <strong style="color:var(--giq-ink);">Space Heating Off/On Control Test</strong><br/>
+            Test pausing &amp; restoring space heating via ${this._escHtml(shortAdapter)} (DHW schedules untouched).
+            ${this._spacePauseMsg ? `<div style="margin-top:3px;color:var(--giq-cyan-txt);">${this._escHtml(this._spacePauseMsg)}</div>` : ''}
+          </div>
+          <div style="display:inline-flex;gap:6px;flex-shrink:0;">
+            ${calPausedNow
+              ? `<button type="button" class="pill-btn" style="background:rgba(34,197,94,0.18);border-color:rgba(34,197,94,0.45);color:var(--giq-green-txt);" data-hp-space-pause="0">Resume Heating</button>`
+              : `<button type="button" class="pill-btn" style="background:rgba(245,158,11,0.16);border-color:rgba(245,158,11,0.45);color:var(--giq-amber-txt);" data-hp-space-pause="1">Pause Space Heating</button>`}
+          </div>
+        </div>
+      ` : '';
       const testsBody = `
         ${shadowBanner}
+        ${pauseTestHtml}
         <div class="actions-row-5" style="margin-bottom:12px;">
           ${calActions.map((a) => (
             a.enabled
@@ -2913,6 +2966,20 @@ export function registerThermalCard(shared) {
         .tcal-param-meta { display:inline-flex; align-items:center; gap:5px; }
         .tcal-kind-pill { font-size:9px; font-weight:800; letter-spacing:0.04em; text-transform:uppercase; padding:1px 6px; border-radius:999px; }
         .tcal-kind-pill.learned { background:rgba(168,85,247,0.16); color:var(--giq-purple-txt); border:1px solid rgba(168,85,247,0.32); }
+        .tcal-modal-backdrop { position:fixed; inset:0; z-index:999; background:rgba(5,10,18,0.72); backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; padding:16px; }
+        .tcal-modal { width:100%; max-width:440px; border-radius:16px; background:#141b26; border:1px solid rgba(148,163,184,0.22); box-shadow:0 20px 50px rgba(0,0,0,0.6); padding:18px; color:#e5e7eb; }
+        .tcal-modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:12px; }
+        .tcal-modal-head-left { display:flex; align-items:center; gap:10px; }
+        .tcal-ebus-badge { font-size:11px; font-weight:800; padding:4px 8px; border-radius:8px; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.42); color:#38bdf8; letter-spacing:0.03em; }
+        .tcal-modal-title { font-size:15.5px; font-weight:800; color:#f8fafc; line-height:1.2; }
+        .tcal-modal-sub { font-size:11.5px; color:#94a3b8; margin-top:2px; }
+        .tcal-modal-x { appearance:none; border:none; background:transparent; color:#94a3b8; font-size:20px; line-height:1; cursor:pointer; padding:2px 6px; border-radius:6px; }
+        .tcal-modal-x:hover { background:rgba(255,255,255,0.08); color:#f8fafc; }
+        .tcal-modal-lead { font-size:12.5px; color:#cbd5e1; line-height:1.45; margin-bottom:12px; }
+        .tcal-modal-list { margin:0 0 12px; padding:10px 12px 10px 26px; border-radius:10px; background:rgba(15,23,42,0.75); border:1px solid rgba(148,163,184,0.15); font-size:12px; color:#e2e8f0; line-height:1.65; }
+        .tcal-modal-warn { font-size:11.5px; color:#fbbf24; margin-bottom:14px; font-weight:600; }
+        .tcal-modal-actions { display:flex; justify-content:flex-end; gap:8px; }
+        .tcal-modal-primary { background:#2563eb !important; border-color:#3b82f6 !important; color:#ffffff !important; font-weight:750 !important; }
         .tcal-kind-pill.measured { background:rgba(56,189,248,0.14); color:var(--giq-cyan-txt); border:1px solid rgba(56,189,248,0.28); }
         .card.tvis-kiosk { padding:10px; height:100%; box-sizing:border-box; }
         .card.tvis-kiosk .header, .card.tvis-kiosk .tvis-subbar, .card.tvis-kiosk .alerts-stack, .card.tvis-kiosk .hyd-strip { display:none !important; }
@@ -3530,6 +3597,27 @@ export function registerThermalCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-cal-adv-cancel]').forEach((btn) => btn.addEventListener('click', () => {
         this._calAdvConfirm = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-cal-adv-backdrop]').forEach((bd) => bd.addEventListener('click', (e) => {
+        if (e.target === bd) {
+          this._calAdvConfirm = '';
+          this._render();
+        }
+      }));
+      bodyEl.querySelectorAll('[data-hp-space-pause]').forEach((btn) => btn.addEventListener('click', async () => {
+        const wantPause = btn.dataset.hpSpacePause === '1';
+        this._spacePauseMsg = wantPause ? 'Pausing space heating…' : 'Resuming space heating…';
+        this._render();
+        try {
+          const entryId = this._wsMeta && this._wsMeta.entry_id;
+          const payload = { type: 'gridiq/set_space_heating_pause', pause: wantPause };
+          if (entryId) payload.entry_id = entryId;
+          const res = await this._hass.callWS(payload);
+          this._spacePauseMsg = (res && res.message) || (wantPause ? 'Space heating paused.' : 'Space heating resumed.');
+        } catch (err) {
+          this._spacePauseMsg = `Action failed: ${err && err.message ? err.message : 'check GridIQ connection'}`;
+        }
         this._render();
       }));
       bodyEl.querySelectorAll('[data-cal-adv-mute]').forEach((btn) => btn.addEventListener('click', () => {

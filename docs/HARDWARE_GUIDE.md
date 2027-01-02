@@ -86,6 +86,10 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 | **Victron EV Charging Station** | ✅ Auto | ✅ Auto (`6A`) | ✅ Auto (`+2A` step) | ✅ Auto |
 | **Ohme (Home Pro / Home / Go / ePod)** | ✅ Auto *(Core `ohme`)* | ✅ (`Max charge` + confirm fallback) | ❌ Omitted *(fixed-rate wallbox)* | ✅ (`Paused` + confirm fallback) |
 | **Universal OCPP (`1.6J` / `2.0.1` / `2.1`)** | ✅ Auto *(`lbbrhzn/ocpp`)* | ✅ Auto *(`charge_control`)* | ✅ Auto *(`maximum_current`, 30s guard)* | ✅ Auto *(`charge_control`)* |
+| **Easee (`easee_hass`)** | ✅ Auto | ✅ `action_command` / `dyn_limit` | ✅ `6–32 A` *(Flash-safe RAM limit)* | ✅ `pause` / `0 A` |
+| **Zaptec (`zaptec`)** | ✅ Auto | ✅ Switch / Current | ✅ `6–32 A` *(1P/3P)* | ✅ Switch / `0 A` |
+| **Wallbox (`wallbox`)** | ✅ Auto | ✅ `pause_resume` | ✅ `6–32 A` *(1P/3P)* | ✅ `pause_resume` |
+| **go-e Charger (`goecharger_api2` / MQTT)** | ✅ Auto | ✅ `allow_charging` / `frc` | ✅ `6–32 A` *(10 s local · 1P/3P)* | ✅ `allow_charging` / `frc` |
 | **Generic HA EV Charger** | ✅ Auto | ✅ Switch / Mode | Optional *(if amp slider mapped)* | ✅ Switch / Mode |
 | **Monitor / Advisory Only** | ✅ Read-Only | ❌ No Writes | ❌ No Writes | ❌ No Writes |
 

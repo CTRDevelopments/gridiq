@@ -291,7 +291,7 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                     and eid.startswith(("select.", "sensor."))
                     and any(
                         tok in low
-                        for tok in ("hc1manualopmode", "hc1opmode", "setmodeoverride")
+                        for tok in ("z1opmode", "hc1manualopmode", "hc1opmode", "setmodeoverride")
                     )
                 ):
                     suggestions[CONF_EBUSD_OPERATING_MODE_ENTITY] = eid
@@ -299,7 +299,7 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                     CONF_EBUSD_ROOM_SETPOINT_ENTITY not in suggestions
                     and "ebusd" in low
                     and eid.startswith(("number.", "input_number.", "sensor."))
-                    and any(tok in low for tok in ("hc1daytemp", "hc1roomtempdesired"))
+                    and any(tok in low for tok in ("z1daytemp", "hc1daytemp", "hc1roomtempdesired", "z1roomtempdesired"))
                 ):
                     suggestions[CONF_EBUSD_ROOM_SETPOINT_ENTITY] = eid
                 elif (
@@ -360,15 +360,53 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 return st.entity_id
         return None
 
+    def _resolve_space_mode_register(
+        self, hass: HomeAssistant, config: dict[str, Any], circuit: str
+    ) -> tuple[str, str | None]:
+        """Return (ebusd_register_name, readback_entity_id) for space-heating operating mode.
+
+        Supports both sensoCOMFORT (`z1OpMode` on `basv`/`ctlv2`/`720`) and VRC 700 (`Hc1ManualOPMode`/`Hc1OpMode`).
+        Never touches Hot Water (`Hwc*`) registers.
+        """
+        mode_eid = self._find_readback_entity(
+            hass, config, CONF_EBUSD_OPERATING_MODE_ENTITY, ("z1opmode", "hc1manualopmode", "hc1opmode")
+        )
+        low = (mode_eid or "").lower()
+        if "z1opmode" in low:
+            return "z1OpMode", mode_eid
+        if "hc1opmode" in low and "manual" not in low:
+            return "Hc1OpMode", mode_eid
+        if "hc1manualopmode" in low:
+            return "Hc1ManualOPMode", mode_eid
+        if circuit.startswith(("basv", "ctlv")):
+            return "z1OpMode", mode_eid
+        return "Hc1ManualOPMode", mode_eid
+
+    def _resolve_space_room_register(
+        self, hass: HomeAssistant, config: dict[str, Any], circuit: str
+    ) -> tuple[str, str | None]:
+        """Return (ebusd_register_name, readback_entity_id) for space-heating room setpoint."""
+        room_eid = self._find_readback_entity(
+            hass, config, CONF_EBUSD_ROOM_SETPOINT_ENTITY, ("z1daytemp", "hc1daytemp", "hc1roomtempdesired", "z1roomtempdesired")
+        )
+        low = (room_eid or "").lower()
+        if "z1daytemp" in low:
+            return "z1DayTemp", room_eid
+        if "hc1daytemp" in low:
+            return "Hc1DayTemp", room_eid
+        if circuit.startswith(("basv", "ctlv")):
+            return "z1DayTemp", room_eid
+        return "Hc1DayTemp", room_eid
+
     def read_baseline(
         self, hass: HomeAssistant, config: dict[str, Any]
     ) -> dict[str, Any]:
         """Read live eBUSd operating mode, room setpoint, flow setpoint, and curve without guessing."""
         mode_eid = self._find_readback_entity(
-            hass, config, CONF_EBUSD_OPERATING_MODE_ENTITY, ("hc1manualopmode", "hc1opmode")
+            hass, config, CONF_EBUSD_OPERATING_MODE_ENTITY, ("z1opmode", "hc1manualopmode", "hc1opmode")
         )
         room_eid = self._find_readback_entity(
-            hass, config, CONF_EBUSD_ROOM_SETPOINT_ENTITY, ("hc1daytemp", "hc1roomtempdesired")
+            hass, config, CONF_EBUSD_ROOM_SETPOINT_ENTITY, ("z1daytemp", "hc1daytemp", "hc1roomtempdesired", "z1roomtempdesired")
         )
         flow_eid = self._find_readback_entity(
             hass, config, CONF_HP_FLOW_SETPOINT_ENTITY, ("flowtempdesired", "hc1flowtempdesired")
@@ -398,12 +436,12 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
         if not hass.services.has_service("mqtt", "publish"):
             return False
         mode_eid = self._find_readback_entity(
-            hass, config, CONF_EBUSD_OPERATING_MODE_ENTITY, ("hc1manualopmode", "hc1opmode")
+            hass, config, CONF_EBUSD_OPERATING_MODE_ENTITY, ("z1opmode", "hc1manualopmode", "hc1opmode")
         )
         if intent.restore_hvac_mode and mode_eid and _read_available_str(hass, mode_eid) is None:
             return False
         room_eid = self._find_readback_entity(
-            hass, config, CONF_EBUSD_ROOM_SETPOINT_ENTITY, ("hc1daytemp", "hc1roomtempdesired")
+            hass, config, CONF_EBUSD_ROOM_SETPOINT_ENTITY, ("z1daytemp", "hc1daytemp", "hc1roomtempdesired", "z1roomtempdesired")
         )
         if intent.target_temp_c is not None and room_eid and read_entity_float(hass, room_eid) is None:
             return False
@@ -426,14 +464,14 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
         if not self._restore_targets_available(hass, config, intent):
             return False
         mode_eid = self._find_readback_entity(
-            hass, config, CONF_EBUSD_OPERATING_MODE_ENTITY, ("hc1manualopmode", "hc1opmode")
+            hass, config, CONF_EBUSD_OPERATING_MODE_ENTITY, ("z1opmode", "hc1manualopmode", "hc1opmode")
         )
         if intent.restore_hvac_mode and mode_eid:
             cur_mode = _read_available_str(hass, mode_eid)
             if cur_mode is None or cur_mode.lower() != str(intent.restore_hvac_mode).strip().lower():
                 return False
         room_eid = self._find_readback_entity(
-            hass, config, CONF_EBUSD_ROOM_SETPOINT_ENTITY, ("hc1daytemp", "hc1roomtempdesired")
+            hass, config, CONF_EBUSD_ROOM_SETPOINT_ENTITY, ("z1daytemp", "hc1daytemp", "hc1roomtempdesired", "z1roomtempdesired")
         )
         if intent.target_temp_c is not None and room_eid:
             cur_room = read_entity_float(hass, room_eid)
@@ -523,15 +561,17 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 await self._async_mqtt_publish(
                     hass, f"{prefix}/bai/SetModeOverride", "auto"
                 )
+                mode_reg, _ = self._resolve_space_mode_register(hass, config, circuit)
+                room_reg, _ = self._resolve_space_room_register(hass, config, circuit)
                 if intent.restore_hvac_mode:
                     mode_payload = str(intent.restore_hvac_mode).strip().lower()
                     await self._async_mqtt_publish(
-                        hass, f"{prefix}/{circuit}/Hc1ManualOPMode/set", mode_payload
+                        hass, f"{prefix}/{circuit}/{mode_reg}/set", mode_payload
                     )
                 if intent.target_temp_c is not None:
                     room_val = max(5.0, min(30.0, round(float(intent.target_temp_c), 1)))
                     await self._async_mqtt_publish(
-                        hass, f"{prefix}/{circuit}/Hc1DayTemp/set", f"{room_val:.1f}"
+                        hass, f"{prefix}/{circuit}/{room_reg}/set", f"{room_val:.1f}"
                     )
                 if intent.restore_flow_temp_c is not None:
                     flow_val = max(15.0, min(60.0, round(float(intent.restore_flow_temp_c), 1)))
@@ -557,18 +597,30 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 )
 
             if intent.intent == HeatPumpIntentType.PAUSE_HEATING:
-                setback = (
-                    float(intent.target_temp_c)
-                    if intent.target_temp_c is not None
-                    else 5.0
-                )
-                await self._async_mqtt_publish(
-                    hass, f"{prefix}/{circuit}/Hc1DayTemp/set", f"{setback:.1f}"
-                )
+                mode_reg, mode_eid = self._resolve_space_mode_register(hass, config, circuit)
+                room_reg, room_eid = self._resolve_space_room_register(hass, config, circuit)
+                paused_via: list[str] = []
+                # Prefer native space-heating zone OFF (`z1OpMode=off` / `Hc1ManualOPMode=off`) — leaves Hwc* DHW schedules untouched!
+                if mode_eid or intent.modulation_mode == "off":
+                    await self._async_mqtt_publish(
+                        hass, f"{prefix}/{circuit}/{mode_reg}/set", "off"
+                    )
+                    paused_via.append(f"{circuit}/{mode_reg}=off")
+                if room_eid or not paused_via:
+                    setback = (
+                        float(intent.target_temp_c)
+                        if intent.target_temp_c is not None
+                        else 5.0
+                    )
+                    await self._async_mqtt_publish(
+                        hass, f"{prefix}/{circuit}/{room_reg}/set", f"{setback:.1f}"
+                    )
+                    paused_via.append(f"{circuit}/{room_reg}={setback:.1f}°C")
                 return DispatchOutcome(
                     applied=True,
                     reason_code="ebusd_heating_paused",
-                    decision_summary=intent.reason or f"Paused heating (setback {setback:.1f}°C).",
+                    decision_summary=intent.reason or f"Paused Vaillant space heating over eBUS ({', '.join(paused_via)}; DHW unaffected).",
+                    details={"circuit": circuit, "paused_via": paused_via},
                 )
 
             if intent.intent == HeatPumpIntentType.SET_ROOM_TEMP:

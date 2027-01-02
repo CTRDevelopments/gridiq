@@ -1,6 +1,6 @@
 # Moving from Predbat to GridIQ
 
-> **Last updated for:** GridIQ `v0.9.0-beta.6`  
+> **Last updated for:** GridIQ `v0.9.0-beta.7`  
 > **Living guide:** This document is maintained alongside every GridIQ release so Predbat users always have an accurate, honest, and up-to-date comparison and migration walkthrough.
 
 Predbat is a pioneering, widely used home battery optimizer for Home Assistant, and it continues to evolve quickly (with its standalone Home Assistant Add-on, redesigned web UI, LoadML forecasting, and direct cloud inverter APIs). If you are curious about trying **GridIQ**—whether to move to a zero-YAML native Home Assistant integration, let the optimizer learn your home's physics automatically, or coordinate your battery together with a **heat pump, EV wallbox, main-fuse PhaseAssist, smart loads, and grid outage protection**—you can test GridIQ **side-by-side in read-only Shadow Mode** without stopping Predbat or changing a single inverter setting.
@@ -106,7 +106,7 @@ Every home energy tool makes real engineering trade-offs. Here is an honest side
 | **Shadow Mode (Read-Only Paper Trading) & Verified Ledger** | ✅ Zero-write learning + daily hindsight scorecard | ✅ Read-only mode + plan history | ⚠️ Manual dry-run only | ❌ No paper-trading ledger |
 | **Off-Grid Solar + Generator Scheduling** | ✅ Built-in + Home / Boat / Campervan 3D scenes | ❌ Grid-tied focus | ❌ Grid-tied focus | ❌ Grid-tied focus |
 | **Dual Simultaneous EV Wallboxes & Fleet Profiles** | ✅ 2 wallboxes, `Separate Supply`, `1P → 3P` cascade, unlimited EVs | ✅ Multi-car / multi-charger planning | ⚠️ Modeled as deferrable loads | ✅ Native multi-loadpoint leader |
-| **EV Charger & Vehicle Brand Breadth** | ⚠️ 9 charger adapters, 6 vehicle brands *(expanding)* | ⚠️ Medium *(Octopus/Ohme/Zappi/Wallbox/etc.)* | ⚠️ Via user HA automations | ✅ Huge native catalog *(100+ chargers & EVs)* |
+| **EV Charger & Vehicle Brand Breadth** | ⚠️ 13 charger adapters *(incl. Easee, Zaptec, Wallbox, go-e)*, 6 vehicle brands *(expanding)* | ⚠️ Medium *(Octopus/Ohme/Zappi/Wallbox/etc.)* | ⚠️ Via user HA automations | ✅ Huge native catalog *(100+ chargers & EVs)* |
 | **Coupled 48h Thermal Heat Pump Physics & Learning** | ✅ 20 EN 14511 profiles, learned Tau/HTC + coupled DP | ⚠️ Load forecast + PredHeat | ⚠️ Basic thermal battery model | ⚠️ SG Ready / EEBus / staged heating rods |
 | **Direct Local Heat Pump Write Control (Non-Vaillant)** | ⚠️ Deep local writes for **Vaillant eBUSd** + Generic HA *(Samsung/Panasonic/SG Ready planned)* | ⚠️ Via HA entities / PredHeat | ⚠️ Via user HA automations | ✅ SG Ready + EEBus + staged relays |
 | **Forward-Scheduled Flexible Appliances (Dishwasher / Dryer)** | ❌ *Planned* *(Smart Loads is currently reactive shed & dump only)* | ✅ Flexible load time-window scheduling | ✅ Full deferrable load MILP scheduling | ⚠️ Smart switch sockets |

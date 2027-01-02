@@ -1503,12 +1503,18 @@ async def async_begin_decay_test(
     sun = coordinator.hass.states.get("sun.sun")
     if not immediate and sun and sun.state != "below_horizon":
         coordinator.controls["decay_cal_armed"] = True
+        coordinator.storage.set_persisted_control("decay_cal_armed", True)
+        await coordinator.storage.async_save()
         return
 
     snap = _snapshot_live_heatpump_state(coordinator)
-    if snap.get("original_target_temp") is None or snap.get("original_hvac_mode") is None:
+    has_orig_temp = snap.get("original_target_temp") is not None
+    has_orig_mode = snap.get("original_hvac_mode") is not None
+    # Safety invariant: NEVER start Decay Test without a readable original heating mode for safe restore
+    # (and for non-eBUS climate adapters, require readable target_temp as well).
+    if not has_orig_mode or (adapter.adapter_id != "vaillant_ebusd" and not has_orig_temp):
         _LOGGER.warning(
-            "GridIQ Decay Test refused (%s) — cannot read original room setpoint/mode for safe restore",
+            "GridIQ Decay Test refused (%s) — cannot read original heating mode/setpoint for safe restore",
             adapter.adapter_id,
         )
         return
@@ -1531,6 +1537,15 @@ async def async_begin_decay_test(
         )
     )
 
+    mod_fields: list[str] = []
+    lw_fields: dict[str, Any] = {}
+    if has_orig_mode:
+        mod_fields.append("hvac_mode")
+        lw_fields["hvac_mode"] = "off"
+    if has_orig_temp:
+        mod_fields.append("target_temp")
+        lw_fields["target_temp"] = 5.0
+
     cal = coordinator.storage.get_calibration_test()
     cal.update(
         {
@@ -1540,12 +1555,13 @@ async def async_begin_decay_test(
             "ends_at": ends_at.isoformat(),
             "start_indoor_temp": round(float(start_in), 2),
             "start_outdoor_temp": round(float(start_out), 2),
-            "modified_fields": ["target_temp", "hvac_mode"],
-            "last_written": {"target_temp": 5.0},
+            "modified_fields": mod_fields,
+            "last_written": lw_fields,
             **snap,
         }
     )
     coordinator.controls["decay_cal_armed"] = False
+    coordinator.storage.set_persisted_control("decay_cal_armed", False)
     coordinator.controls["cal_test_active"] = True
     await coordinator.storage.async_save()
 
@@ -1556,10 +1572,133 @@ async def async_begin_decay_test(
         coordinator.config,
         HeatPumpIntent(
             intent=HeatPumpIntentType.PAUSE_HEATING,
-            target_temp_c=5.0,
-            reason=f"Overnight Decay Test active until {ends_at.strftime('%H:%M')} — heating paused.",
+            target_temp_c=5.0 if has_orig_temp else None,
+            modulation_mode="off" if has_orig_mode else None,
+            reason=f"Overnight Decay Test active until {ends_at.strftime('%H:%M')} — space heating paused (DHW unaffected).",
         ),
     )
+
+
+async def async_set_space_heating_pause(
+    coordinator: GridIQCoordinator,
+    *,
+    pause: bool,
+) -> dict[str, Any]:
+    """Safely pause or resume space heating on demand (e.g. Vaillant eBUS test) with full baseline restore.
+
+    Leaves all Hot Water (DHW) schedules untouched and auto-restores after a 4-hour safety deadline if paused.
+    """
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+    if caps.is_advisory_only or not (
+        caps.supports_room_temp_control or caps.supports_flow_temp_control
+    ):
+        return {
+            "ok": False,
+            "paused": False,
+            "message": f"Heat pump adapter ({adapter.display_name}) is read-only — cannot pause/resume space heating.",
+        }
+
+    cal = coordinator.storage.get_calibration_test()
+    if not pause:
+        if cal.get("active"):
+            await _async_restore_calibration_hvac(
+                coordinator,
+                dict(cal),
+                reason="Manual space-heating pause ended — restored original pre-pause settings.",
+            )
+            still_pending = bool(coordinator.storage.get_calibration_test().get("restore_pending"))
+            return {
+                "ok": not still_pending,
+                "paused": still_pending,
+                "message": (
+                    "Restore queued — waiting for eBUS readback confirmation."
+                    if still_pending
+                    else "Space heating restored to your saved normal settings."
+                ),
+            }
+        outcome = await adapter.async_execute_intent(
+            coordinator.hass,
+            coordinator.config,
+            HeatPumpIntent(
+                intent=HeatPumpIntentType.RESUME_AUTO,
+                restore_hvac_mode="auto",
+                reason="Manual space-heating resume requested.",
+                verify_after_write=False,
+            ),
+        )
+        return {
+            "ok": outcome.applied,
+            "paused": not outcome.applied,
+            "message": outcome.decision_summary,
+        }
+
+    if cal.get("active"):
+        return {
+            "ok": False,
+            "paused": True,
+            "message": f"A calibration/pause session ({cal.get('test_type')}) is already active.",
+        }
+
+    snap = _snapshot_live_heatpump_state(coordinator)
+    has_orig_mode = snap.get("original_hvac_mode") is not None
+    has_orig_temp = snap.get("original_target_temp") is not None
+    if not has_orig_mode or (adapter.adapter_id != "vaillant_ebusd" and not has_orig_temp):
+        return {
+            "ok": False,
+            "paused": False,
+            "message": "Cannot read current heat pump mode/setpoint for safe restore — pause skipped.",
+        }
+
+    now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    ends_at = now + datetime.timedelta(hours=4)
+    mod_fields: list[str] = []
+    lw_fields: dict[str, Any] = {}
+    if has_orig_mode:
+        mod_fields.append("hvac_mode")
+        lw_fields["hvac_mode"] = "off"
+    if has_orig_temp:
+        mod_fields.append("target_temp")
+        lw_fields["target_temp"] = 5.0
+
+    cal.update(
+        {
+            "active": True,
+            "test_type": "manual_pause",
+            "started_at": now.isoformat(),
+            "ends_at": ends_at.isoformat(),
+            "modified_fields": mod_fields,
+            "last_written": lw_fields,
+            **snap,
+        }
+    )
+    coordinator.controls["cal_test_active"] = True
+    await coordinator.storage.async_save()
+    coordinator.schedule_calibration_deadline((ends_at - now).total_seconds())
+
+    outcome = await adapter.async_execute_intent(
+        coordinator.hass,
+        coordinator.config,
+        HeatPumpIntent(
+            intent=HeatPumpIntentType.PAUSE_HEATING,
+            target_temp_c=5.0 if has_orig_temp else None,
+            modulation_mode="off" if has_orig_mode else None,
+            reason=f"Manual space-heating pause active (auto-restores by {ends_at.strftime('%H:%M')}; DHW unaffected).",
+        ),
+    )
+    if not outcome.applied:
+        coordinator.cancel_calibration_deadline()
+        coordinator.storage.clear_calibration_test()
+        coordinator.controls["cal_test_active"] = False
+        await coordinator.storage.async_save()
+        return {"ok": False, "paused": False, "message": outcome.decision_summary}
+
+    return {
+        "ok": True,
+        "paused": True,
+        "ends_at": ends_at.strftime("%H:%M"),
+        "message": outcome.decision_summary,
+    }
 
 
 async def async_complete_decay_test(coordinator: GridIQCoordinator) -> None:
@@ -1963,10 +2102,21 @@ def compute_calibration_advisor(
                         if last_tau_days is not None and len(tau_runs) >= 3
                         else f"{len(tau_runs)} of 3 initial overnight decay runs logged."
                     )
+                    sun_st = coordinator.hass.states.get("sun.sun")
+                    sun_set_dt = parse_local_naive((sun_st.attributes or {}).get("next_setting")) if sun_st is not None else None
+                    sun_rise_dt = parse_local_naive((sun_st.attributes or {}).get("next_rising")) if sun_st is not None else None
+                    sunset_lbl = f"~{sun_set_dt.strftime('%H:%M')}" if sun_set_dt is not None else "sunset"
+                    sunrise_lbl = f"~{sun_rise_dt.strftime('%H:%M')}" if sun_rise_dt is not None else "sunrise"
+                    hp_adp = resolve_heatpump_adapter(coordinator.config)
                     return {
                         "available": True,
                         "test_type": "decay",
                         "title": "Good Night Ahead for Overnight Decay Test",
+                        "sunset_label": sunset_lbl,
+                        "sunrise_label": sunrise_lbl,
+                        "adapter_id": getattr(hp_adp, "adapter_id", "generic_ha"),
+                        "adapter_name": getattr(hp_adp, "display_name", "Heat Pump"),
+                        "is_ebus": getattr(hp_adp, "adapter_id", "") == "vaillant_ebusd",
                         "why": (
                             f"Tonight averages {avg_night_oat:.1f}°C outside ({delta_io:.1f}°C indoor-outdoor gap) — cool enough for a clean insulation measurement without making the house cold. {reason_tag}"
                         ),
@@ -2082,6 +2232,13 @@ async def async_complete_active_calibration_test(coordinator: GridIQCoordinator)
     test_type = str(cal.get("test_type") or "decay")
     if test_type == "decay":
         await async_complete_decay_test(coordinator)
+        return
+    if test_type == "manual_pause":
+        await _async_restore_calibration_hvac(
+            coordinator,
+            dict(cal),
+            reason="Manual space-heating pause safety timer expired — restored original settings.",
+        )
         return
 
     saved = dict(cal)

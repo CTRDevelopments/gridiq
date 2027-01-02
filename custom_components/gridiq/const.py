@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.9.0-beta.6"
+VERSION = "0.9.0-beta.7"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -141,6 +141,10 @@ EV_BACKEND_MYENERGI_ZAPPI = "myenergi_zappi"
 EV_BACKEND_HYPERVOLT = "hypervolt"
 EV_BACKEND_ANKER_SOLIX_V1 = "anker_solix_v1"
 EV_BACKEND_TESLA_WALL_CONNECTOR = "tesla_wall_connector"
+EV_BACKEND_EASEE = "easee"
+EV_BACKEND_ZAPTEC = "zaptec"
+EV_BACKEND_WALLBOX = "wallbox"
+EV_BACKEND_GO_E = "go_e"
 EV_BACKEND_GENERIC = "generic_ha"
 EV_BACKEND_ADVISORY = "advisory"
 

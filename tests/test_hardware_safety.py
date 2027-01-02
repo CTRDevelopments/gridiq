@@ -11112,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.9.0-beta.6"
+    assert manifest["version"] == VERSION == "0.9.0-beta.7"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11280,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.6"
+    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.7"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11311,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.9.0-beta.6"
+    assert report.bundle_version == "0.9.0-beta.7"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11321,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.6"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.7"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.9.0-beta.6"
+    assert wrapped_report.bundle_version == "0.9.0-beta.7"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.9.0-beta.6"
+    assert sample_report.bundle_version == "0.9.0-beta.7"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-525%20passing" in rm_txt
+    assert "pytest-533%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-525%20passing" in rm_txt
+    assert "pytest-533%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-525%20passing" in rm_txt
+    assert "pytest-533%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-525%20passing" in rm_txt
+    assert "pytest-533%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-525%20passing" in rm_txt
+    assert "pytest-533%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22127,7 +22127,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.9.0-beta.6" in mv_txt
+    assert "v0.9.0-beta.7" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22279,7 +22279,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.9.0-beta.6" in mv
+    assert "v0.9.0-beta.7" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -27851,3 +27851,334 @@ def test_v090_beta6_readme_badge_parity() -> None:
     assert f"**{actual_tests} `pytest` tests**" in rm
     assert _rb.main(["--sample-offgrid"]) == 0
     assert _rb.main(["--sample-dual-battery"]) == 0
+
+
+# =============================================================================
+# V0.9.0-BETA.7: 4 NEW ZERO-TOUCH EV WALLBOX ADAPTERS (EASEE, ZAPTEC, WALLBOX,
+#                GO-E) + VAILLANT eBUS SPACE-HEATING OFF/ON, PERSISTENT DECAY
+#                ARMING & CONFIRM OVERNIGHT DECAY TEST POPUP MODAL
+# =============================================================================
+
+
+def test_v090_beta7_new_ev_wallboxes_registered_and_discoverable(fake_hass: Any) -> None:
+    """Easee, Zaptec, Wallbox, and go-e Charger are registered in adapter registry (13 total chargers) with valid capabilities and zero-touch discovery."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.registry import get_charger_adapter, list_charger_adapters
+    from custom_components.gridiq.const import (
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_MODE_ENTITY,
+        CONF_EV_POWER,
+        CONF_EV_SESSION_ENERGY_ENTITY,
+        CONF_EV_STATUS_ENTITY,
+        EV_BACKEND_EASEE,
+        EV_BACKEND_GO_E,
+        EV_BACKEND_WALLBOX,
+        EV_BACKEND_ZAPTEC,
+    )
+
+    all_ids = {a.adapter_id for a in list_charger_adapters()}
+    assert len(all_ids) == 13
+    for aid in (EV_BACKEND_EASEE, EV_BACKEND_ZAPTEC, EV_BACKEND_WALLBOX, EV_BACKEND_GO_E):
+        assert aid in all_ids
+
+    ent_reg = er.async_get(fake_hass)
+
+    def _reg(eid: str, platform: str, state: str, attrs: dict[str, Any] | None = None, dev_id: str = "d1") -> None:
+        a = dict(attrs or {})
+        fake_hass.states.set(eid, state, a)
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".")[0], platform=platform,
+            unique_id=eid, disabled=False, disabled_by=None, device_id=dev_id,
+            original_name=eid, name=None,
+            device_class=a.get("device_class"),
+            original_device_class=a.get("device_class"),
+            unit_of_measurement=a.get("unit_of_measurement"),
+        )
+
+    _reg("sensor.easee_home_power", "easee", "0", {"device_class": "power", "unit_of_measurement": "kW"}, "dev_easee")
+    _reg("sensor.easee_home_status", "easee", "awaiting_start", {}, "dev_easee")
+    _reg("sensor.easee_home_dynamic_charger_limit", "easee", "16", {"unit_of_measurement": "A"}, "dev_easee")
+    _reg("sensor.easee_home_session_energy", "easee", "4.2", {"device_class": "energy", "unit_of_measurement": "kWh"}, "dev_easee")
+    d_easee = get_charger_adapter(EV_BACKEND_EASEE).discover(fake_hass)
+    assert d_easee[CONF_EV_POWER] == "sensor.easee_home_power"
+    assert d_easee[CONF_EV_STATUS_ENTITY] == "sensor.easee_home_status"
+    assert d_easee[CONF_EV_CURRENT_LIMIT_ENTITY] == "sensor.easee_home_dynamic_charger_limit"
+    assert d_easee[CONF_EV_SESSION_ENERGY_ENTITY] == "sensor.easee_home_session_energy"
+
+    _reg("sensor.zaptec_go_charge_power", "zaptec", "7200", {"device_class": "power", "unit_of_measurement": "W"}, "dev_zap")
+    _reg("sensor.zaptec_go_charger_mode", "zaptec", "connected_charging", {}, "dev_zap")
+    _reg("switch.zaptec_go_charging", "zaptec", "on", {}, "dev_zap")
+    _reg("number.zaptec_go_charger_max_current", "zaptec", "16", {"min": 0, "max": 32}, "dev_zap")
+    d_zap = get_charger_adapter(EV_BACKEND_ZAPTEC).discover(fake_hass)
+    assert d_zap[CONF_EV_POWER] == "sensor.zaptec_go_charge_power"
+    assert d_zap[CONF_EV_STATUS_ENTITY] == "sensor.zaptec_go_charger_mode"
+    assert d_zap[CONF_EV_CHARGE_SWITCH_ENTITY] == "switch.zaptec_go_charging"
+    assert d_zap[CONF_EV_CURRENT_LIMIT_ENTITY] == "number.zaptec_go_charger_max_current"
+
+    _reg("sensor.wallbox_portal_charging_power", "wallbox", "0", {"device_class": "power", "unit_of_measurement": "kW"}, "dev_wb")
+    _reg("sensor.wallbox_portal_status_description", "wallbox", "Ready", {}, "dev_wb")
+    _reg("switch.wallbox_portal_pause_resume", "wallbox", "unavailable", {}, "dev_wb")
+    _reg("number.wallbox_portal_max_charging_current", "wallbox", "32", {"min": 6, "max": 32}, "dev_wb")
+    d_wb = get_charger_adapter(EV_BACKEND_WALLBOX).discover(fake_hass)
+    assert d_wb[CONF_EV_POWER] == "sensor.wallbox_portal_charging_power"
+    assert d_wb[CONF_EV_STATUS_ENTITY] == "sensor.wallbox_portal_status_description"
+    assert d_wb[CONF_EV_CHARGE_SWITCH_ENTITY] == "switch.wallbox_portal_pause_resume"
+    assert d_wb[CONF_EV_CURRENT_LIMIT_ENTITY] == "number.wallbox_portal_max_charging_current"
+
+    _reg("sensor.go_echarger_nrg_11", "goecharger_api2", "3680", {"device_class": "power", "unit_of_measurement": "W"}, "dev_goe")
+    _reg("sensor.go_echarger_car_value", "goecharger_api2", "2", {}, "dev_goe")
+    _reg("switch.go_echarger_allow_charging", "goecharger_api2", "on", {}, "dev_goe")
+    _reg("number.go_echarger_amp", "goecharger_api2", "16", {"min": 6, "max": 32}, "dev_goe")
+    _reg("select.go_echarger_frc", "goecharger_api2", "Neutral", {"options": ["Neutral", "Don't charge", "Charge"]}, "dev_goe")
+    d_goe = get_charger_adapter(EV_BACKEND_GO_E).discover(fake_hass)
+    assert d_goe[CONF_EV_POWER] == "sensor.go_echarger_nrg_11"
+    assert d_goe[CONF_EV_STATUS_ENTITY] == "sensor.go_echarger_car_value"
+    assert d_goe[CONF_EV_CHARGE_SWITCH_ENTITY] == "switch.go_echarger_allow_charging"
+    assert d_goe[CONF_EV_CURRENT_LIMIT_ENTITY] == "number.go_echarger_amp"
+    assert d_goe[CONF_EV_MODE_ENTITY] == "select.go_echarger_frc"
+
+
+@pytest.mark.asyncio
+async def test_v090_beta7_easee_uses_flash_safe_dynamic_limit_and_pause_resume(fake_hass: Any) -> None:
+    """Easee adapter calls easee.set_charger_dynamic_limit (NEVER set_charger_max_limit) and easee.action_command pause/resume."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import ChargerIntent, ChargerIntentType
+    from custom_components.gridiq.adapters.registry import get_charger_adapter
+    from custom_components.gridiq.const import CONF_EV_CURRENT_LIMIT_ENTITY, CONF_EV_STATUS_ENTITY, EV_BACKEND_EASEE
+
+    fake_hass.services._available.add(("easee", "set_charger_dynamic_limit"))
+    fake_hass.services._available.add(("easee", "action_command"))
+    ent_reg = er.async_get(fake_hass)
+    fake_hass.states.set("sensor.easee_status", "awaiting_start")
+    fake_hass.states.set("sensor.easee_dyn", "6")
+    ent_reg.entities["sensor.easee_status"] = types.SimpleNamespace(
+        entity_id="sensor.easee_status", domain="sensor", platform="easee",
+        unique_id="e1", disabled=False, disabled_by=None, device_id="easee_dev_42",
+    )
+
+    cfg = {CONF_EV_STATUS_ENTITY: "sensor.easee_status", CONF_EV_CURRENT_LIMIT_ENTITY: "sensor.easee_dyn"}
+    adp = get_charger_adapter(EV_BACKEND_EASEE)
+    fake_hass.services.calls.clear()
+
+    res_start = await adp.async_execute_intent(fake_hass, cfg, ChargerIntent(intent=ChargerIntentType.START, target_amps=16, bypass_cooldown=True))
+    assert res_start.applied is True
+    assert ("easee", "set_charger_dynamic_limit", {"device_id": "easee_dev_42", "current": 16}) in fake_hass.services.calls
+    assert ("easee", "action_command", {"device_id": "easee_dev_42", "action_command": "resume"}) in fake_hass.services.calls
+    assert not any(c[1] == "set_charger_max_limit" for c in fake_hass.services.calls)
+
+    fake_hass.services.calls.clear()
+    res_stop = await adp.async_execute_intent(fake_hass, cfg, ChargerIntent(intent=ChargerIntentType.STOP))
+    assert res_stop.applied is True
+    assert ("easee", "action_command", {"device_id": "easee_dev_42", "action_command": "pause"}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_v090_beta7_wallbox_ready_is_unplugged_and_goe_zaptec_controls_work(fake_hass: Any) -> None:
+    """Wallbox maps 'Ready' to Disconnected and gracefully handles unavailable pause_resume; Zaptec supports 0A stop fallback; go-e parses numeric car states and frc stop/start."""
+    from custom_components.gridiq.adapters.base import ChargerIntent, ChargerIntentType, ChargerState
+    from custom_components.gridiq.adapters.registry import get_charger_adapter
+    from custom_components.gridiq.const import (
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_MODE_ENTITY,
+        CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY,
+        EV_BACKEND_GO_E,
+        EV_BACKEND_WALLBOX,
+        EV_BACKEND_ZAPTEC,
+    )
+
+    fake_hass.states.set("sensor.wb_status", "Ready")
+    fake_hass.states.set("sensor.wb_pwr", "0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("switch.wb_pause", "unavailable")
+    wb_cfg = {CONF_EV_STATUS_ENTITY: "sensor.wb_status", CONF_EV_POWER: "sensor.wb_pwr", CONF_EV_CHARGE_SWITCH_ENTITY: "switch.wb_pause"}
+    wb = get_charger_adapter(EV_BACKEND_WALLBOX)
+    tel_wb = wb.read_telemetry(fake_hass, wb_cfg)
+    assert tel_wb.state == ChargerState.DISCONNECTED and tel_wb.connected is False
+    res_wb_stop = await wb.async_execute_intent(fake_hass, wb_cfg, ChargerIntent(intent=ChargerIntentType.STOP))
+    assert res_wb_stop.applied is True and res_wb_stop.reason_code == "wallbox_already_idle"
+
+    fake_hass.states.set("number.zap_curr", "16", {"min": 0, "max": 32})
+    zap = get_charger_adapter(EV_BACKEND_ZAPTEC)
+    fake_hass.services.calls.clear()
+    res_zap = await zap.async_execute_intent(fake_hass, {CONF_EV_CURRENT_LIMIT_ENTITY: "number.zap_curr"}, ChargerIntent(intent=ChargerIntentType.STOP))
+    assert res_zap.applied is True and res_zap.reason_code == "zaptec_paused_0a"
+    assert ("number", "set_value", {"entity_id": "number.zap_curr", "value": 0.0}) in fake_hass.services.calls
+
+    goe = get_charger_adapter(EV_BACKEND_GO_E)
+    fake_hass.states.set("sensor.goe_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.goe_car", "1")
+    assert goe.read_telemetry(fake_hass, {CONF_EV_STATUS_ENTITY: "sensor.goe_car", CONF_EV_POWER: "sensor.goe_pwr"}).state == ChargerState.DISCONNECTED
+    fake_hass.states.set("sensor.goe_car", "3")
+    assert goe.read_telemetry(fake_hass, {CONF_EV_STATUS_ENTITY: "sensor.goe_car", CONF_EV_POWER: "sensor.goe_pwr"}).state == ChargerState.CONNECTED_IDLE
+    fake_hass.states.set("select.goe_frc", "Neutral", {"options": ["Neutral", "Don't charge", "Charge"]})
+    fake_hass.services.calls.clear()
+    res_goe_stop = await goe.async_execute_intent(fake_hass, {CONF_EV_MODE_ENTITY: "select.goe_frc"}, ChargerIntent(intent=ChargerIntentType.STOP))
+    assert res_goe_stop.applied is True
+    assert ("select", "select_option", {"entity_id": "select.goe_frc", "option": "Don't charge"}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_v090_beta7_vaillant_ebus_pauses_space_heating_off_and_restores_without_touching_dhw(
+    fake_hass: Any,
+) -> None:
+    """Vaillant eBUSd adapter turns space heating off via detected z1OpMode=off (sensoCOMFORT) without touching Hwc* DHW topics, and restores exact pre-test mode."""
+    from custom_components.gridiq.adapters.base import HeatPumpIntent, HeatPumpIntentType
+    from custom_components.gridiq.adapters.heatpumps.vaillant_ebusd import VaillantEBUSDHeatPumpAdapter
+    from custom_components.gridiq.const import CONF_EBUSD_OPERATING_MODE_ENTITY, CONF_EBUSD_PREFIX
+
+    fake_hass.states.set("sensor.ebusd_basv_z1roomtemp", "21.0")
+    fake_hass.states.set("select.ebusd_basv_z1opmode", "auto")
+
+    adp = VaillantEBUSDHeatPumpAdapter()
+    cfg = {CONF_EBUSD_PREFIX: "ebusd", CONF_EBUSD_OPERATING_MODE_ENTITY: "select.ebusd_basv_z1opmode"}
+    base = adp.read_baseline(fake_hass, cfg)
+    assert base["original_hvac_mode"] == "auto"
+
+    fake_hass.services.calls.clear()
+    res_p = await adp.async_execute_intent(
+        fake_hass, cfg, HeatPumpIntent(intent=HeatPumpIntentType.PAUSE_HEATING, modulation_mode="off")
+    )
+    assert res_p.applied is True
+    topics = [(c[2]["topic"], c[2]["payload"]) for c in fake_hass.services.calls if c[0] == "mqtt"]
+    assert ("ebusd/basv/z1OpMode/set", "off") in topics
+    assert not any("hwc" in t.lower() for t, _ in topics), "Must NEVER touch Hot Water (Hwc*) topics when pausing space heating!"
+
+    fake_hass.services.calls.clear()
+    res_r = await adp.async_execute_intent(
+        fake_hass, cfg, HeatPumpIntent(intent=HeatPumpIntentType.RESUME_AUTO, restore_hvac_mode="auto", verify_after_write=False)
+    )
+    assert res_r.applied is True
+    r_topics = [(c[2]["topic"], c[2]["payload"]) for c in fake_hass.services.calls if c[0] == "mqtt"]
+    assert ("ebusd/basv/z1OpMode/set", "auto") in r_topics
+
+
+@pytest.mark.asyncio
+async def test_v090_beta7_overnight_decay_arming_persists_and_starts_with_mode_only_baseline(
+    fake_hass: Any,
+) -> None:
+    """Arming Overnight Decay Test before sunset persists decay_cal_armed across restarts, and starting at sunset works even when only eBUS operating mode (z1OpMode) is exposed."""
+    from custom_components.gridiq.const import (
+        CONF_EBUSD_OPERATING_MODE_ENTITY,
+        CONF_EBUSD_PREFIX,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_HEATPUMP_BACKEND,
+        HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    )
+    from custom_components.gridiq.engines.thermal_engine import async_begin_decay_test
+
+    fake_hass.states.set("sun.sun", "above_horizon", {"next_setting": "2027-01-02T16:14:00", "next_rising": "2027-01-03T08:02:00"})
+    fake_hass.states.set("sensor.ebusd_basv_z1roomtemp", "21.0")
+    fake_hass.states.set("select.ebusd_basv_z1opmode", "auto")
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
+            CONF_EBUSD_PREFIX: "ebusd",
+            CONF_EBUSD_OPERATING_MODE_ENTITY: "select.ebusd_basv_z1opmode",
+        },
+    )
+
+    await async_begin_decay_test(coord, immediate=False)
+    assert coord.controls["decay_cal_armed"] is True
+    assert coord.storage.get_persisted_control("decay_cal_armed") is True
+
+    fake_hass.services.calls.clear()
+    await async_begin_decay_test(coord, immediate=True)
+    cal = coord.storage.get_calibration_test()
+    assert cal["active"] is True and cal["test_type"] == "decay"
+    assert cal["modified_fields"] == ["hvac_mode"]
+    assert cal["last_written"] == {"hvac_mode": "off"}
+    assert ("mqtt", "publish", {"topic": "ebusd/basv/z1OpMode/set", "payload": "off"}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_v090_beta7_on_demand_space_heating_pause_resume_ws_and_3way_restore(
+    fake_hass: Any,
+) -> None:
+    """On-demand gridiq/set_space_heating_pause WS command turns Vaillant space heating OFF and restores saved mode ON cleanly."""
+    from custom_components.gridiq import _ws_set_space_heating_pause
+    from custom_components.gridiq.const import (
+        CONF_EBUSD_OPERATING_MODE_ENTITY,
+        CONF_EBUSD_PREFIX,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_HEATPUMP_BACKEND,
+        DOMAIN,
+        HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    )
+
+    fake_hass.states.set("sensor.ebusd_basv_z1roomtemp", "21.0")
+    fake_hass.states.set("select.ebusd_basv_z1opmode", "auto")
+
+    orig_call = fake_hass.services.async_call
+
+    async def _sim_mqtt(domain: str, service: str, data: dict[str, Any], **kw: Any) -> None:
+        await orig_call(domain, service, data, **kw)
+        if domain == "mqtt" and service == "publish" and str(data.get("topic", "")).endswith("/z1OpMode/set"):
+            fake_hass.states.set("select.ebusd_basv_z1opmode", str(data.get("payload")))
+
+    fake_hass.services.async_call = _sim_mqtt
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
+            CONF_EBUSD_PREFIX: "ebusd",
+            CONF_EBUSD_OPERATING_MODE_ENTITY: "select.ebusd_basv_z1opmode",
+        },
+    )
+    fake_hass.data.setdefault(DOMAIN, {})["hp_pause_1"] = coord
+    out: list[Any] = []
+
+    class _Conn:
+        def send_result(self, mid: int, res: Any) -> None:
+            out.append((mid, res))
+
+        def send_error(self, mid: int, code: str, msg: str) -> None:
+            raise AssertionError(f"WS error: {code} {msg}")
+
+    await _ws_set_space_heating_pause(fake_hass, _Conn(), {"id": 1, "type": "gridiq/set_space_heating_pause", "entry_id": "hp_pause_1", "pause": True})
+    assert out[-1][1]["ok"] is True and out[-1][1]["paused"] is True
+    assert fake_hass.states.get("select.ebusd_basv_z1opmode").state == "off"
+
+    await _ws_set_space_heating_pause(fake_hass, _Conn(), {"id": 2, "type": "gridiq/set_space_heating_pause", "entry_id": "hp_pause_1", "pause": False})
+    assert out[-1][1]["ok"] is True and out[-1][1]["paused"] is False
+    assert fake_hass.states.get("select.ebusd_basv_z1opmode").state == "auto"
+
+
+def test_v090_beta7_thermal_card_decay_confirmation_modal_and_pause_control_wiring() -> None:
+    """Thermal card renders the Confirm Overnight Decay Test modal (eBUS badge, DHW unaffected, Arm & Turn Off Heat Pump) and Space Heating Off/On Control Test."""
+    root_dir = Path(__file__).resolve().parents[1]
+    tc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    for tok in (
+        "tcal-modal-backdrop",
+        "Confirm Overnight Decay Test",
+        "Arm &amp; Turn Off Heat Pump",
+        "Hot water schedules will remain unaffected",
+        "tcal-ebus-badge",
+        "data-hp-space-pause",
+        "gridiq/set_space_heating_pause",
+        "Space Heating Off/On Control Test",
+    ):
+        assert tok in tc, f"Missing {tok!r} in gridiq-thermal-card.js"
+
+
+def test_v090_beta7_docs_and_readme_badge_parity() -> None:
+    """HARDWARE_GUIDE.md & MOVING_FROM_PREDBAT.md document all 4 new EV wallboxes and README pytest badge matches test count at v0.9.0-beta.7."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    hw = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    mv = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+
+    for brand in ("Easee", "Zaptec", "Wallbox", "go-e Charger"):
+        assert brand in hw
+    assert "13 charger adapters" in mv
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
