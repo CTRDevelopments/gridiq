@@ -5497,11 +5497,17 @@ export function registerEnergyCard(shared) {
           const x0 = xForTs(Math.max(startWindow, Number(ev.start_ms)));
           const x1 = xForTs(Math.min(endWindow, Number(ev.end_ms)));
           const bw = Math.max(4, x1 - x0);
-          const isYield = ev.provider === 'axle' && ev.dispatch_mode === 'events_only';
+          const isAxle = ev.provider === 'axle';
+          const isYield = isAxle && ev.dispatch_mode === 'events_only';
           const isDown = ev.direction === 'power_down';
+          const isHappy = ev.session_subtype === 'happy_hour';
           const fill = isYield ? 'rgba(38, 198, 218, 0.14)' : (isDown ? 'rgba(255, 193, 7, 0.14)' : 'rgba(0, 229, 255, 0.13)');
           const stroke = isYield ? 'rgba(77, 208, 225, 0.55)' : (isDown ? 'rgba(255, 213, 79, 0.55)' : 'rgba(132, 255, 255, 0.55)');
-          const tag = isYield ? 'VPP' : (isDown ? 'Power Down' : 'Power Up');
+          const tag = isYield
+            ? 'Axle VPP'
+            : (isAxle
+              ? (isDown ? 'Axle Export' : 'Axle Import')
+              : (isDown ? 'Power Down' : (isHappy ? 'Happy Hour' : (ev.provider === 'calendar' ? 'Free Energy' : 'Power Up'))));
           const tx = Math.min(W - padR - 22, Math.max(padL + 22, x0 + bw * 0.5));
           return `<rect x="${x0.toFixed(1)}" y="${padT}" width="${bw.toFixed(1)}" height="${plotH}" fill="${fill}" stroke="${stroke}" stroke-width="0.9" stroke-dasharray="2 2" /><text x="${tx.toFixed(1)}" y="${padT + 9}" fill="${stroke}" font-size="8.5" font-weight="700" text-anchor="middle">${tag}</text>`;
         })
@@ -11276,6 +11282,17 @@ export function registerEnergyCard(shared) {
                 : (Boolean(r.peak_charge) && isCharge ? 'peak_topup' : (isCharge ? 'offpeak' : 'peak'))
             );
             const meta = winBadgeMeta[winType] || winBadgeMeta.peak;
+            const flexLblLow = String(r.flex_label || '').toLowerCase();
+            let winBadgeLabel = meta.label;
+            if (winType === 'vpp_yield') {
+              winBadgeLabel = flexLblLow.includes('axle') ? 'Axle VPP' : meta.label;
+            } else if (winType === 'power_down') {
+              if (flexLblLow.includes('axle')) winBadgeLabel = 'Axle Export';
+            } else if (winType === 'power_up' || winType === 'free') {
+              if (flexLblLow.includes('axle')) winBadgeLabel = 'Axle Import';
+              else if (flexLblLow.includes('happy hour')) winBadgeLabel = 'Happy Hour';
+              else if (flexLblLow.includes('edf')) winBadgeLabel = 'EDF Perks';
+            }
 
             let actLabel = '';
             let actCls = 'purple';
@@ -11287,7 +11304,7 @@ export function registerEnergyCard(shared) {
                 actLabel = `${Number(r.kw || 10).toFixed(1)}kW${r.limit ? `→${r.limit}%` : ''}`;
                 actCls = 'amber';
               } else if (winType === 'free' || winType === 'power_up') {
-                actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Power Up';
+                actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : winBadgeLabel;
                 actCls = 'cyan';
               } else if (winType === 'intelligent') {
                 actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Smart Chg';
@@ -11347,7 +11364,7 @@ export function registerEnergyCard(shared) {
             const isUnconfirmed = (isCharge && r.confirmed_imp === false) || (!isCharge && r.confirmed_exp === false);
             const timeTags = `${isActual ? '<span class="act-tag">ACT</span>' : ''}${isHold ? '<span class="hold-tag">HOLD</span>' : ''}${isUnconfirmed ? '<span class="est-tag">EST</span>' : ''}`;
 
-            return `${prefixDivider}<tr class="${isActual ? 'row-actual' : ''}${isSelected ? ' row-selected' : ''}" data-agenda-row="${this._escHtml(rowKey)}"${actTitle}><td class="mono">${this._escHtml(timeStr)}${timeTags}</td><td><span class="badge ${meta.cls}">${meta.icon}<span>${this._escHtml(meta.label)}</span></span></td><td>${this._formatRateMinor(Number(r.import_p), 1)}</td><td><strong>${this._formatRateMinor(Number(r.export_p), 1)}</strong></td><td class="${actCls}"><strong>${this._escHtml(actLabel)}</strong></td><td>${Number(r.soc)}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>${detailRow}`;
+            return `${prefixDivider}<tr class="${isActual ? 'row-actual' : ''}${isSelected ? ' row-selected' : ''}" data-agenda-row="${this._escHtml(rowKey)}"${actTitle}><td class="mono">${this._escHtml(timeStr)}${timeTags}</td><td><span class="badge ${meta.cls}">${meta.icon}<span>${this._escHtml(winBadgeLabel)}</span></span></td><td>${this._formatRateMinor(Number(r.import_p), 1)}</td><td><strong>${this._formatRateMinor(Number(r.export_p), 1)}</strong></td><td class="${actCls}"><strong>${this._escHtml(actLabel)}</strong></td><td>${Number(r.soc)}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>${detailRow}`;
           }).join('')
         : `<tr><td colspan="8" class="empty-row">No active charge or export slots scheduled for ${horizon}.</td></tr>`;
 

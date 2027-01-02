@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-562%20passing" in rm_txt
+    assert "pytest-563%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-562%20passing" in rm_txt
+    assert "pytest-563%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-562%20passing" in rm_txt
+    assert "pytest-563%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-562%20passing" in rm_txt
+    assert "pytest-563%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-562%20passing" in rm_txt
+    assert "pytest-563%20passing" in rm_txt
 
 
 # =============================================================================
@@ -29359,3 +29359,18 @@ def test_v090_beta12_native_appliance_css_agenda_strip_cadence_docs_and_badge_pa
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm_md
     assert f"**{actual_tests} `pytest` tests**" in rm_md
+
+
+def test_v090_beta12_provider_aware_axle_labels_in_trajectory_and_plan_table() -> None:
+    """Axle self-dispatch export/import events render as 'Axle Export' / 'Axle Import' (and 'Axle VPP' for events-only) instead of Octopus 'Power Down' / 'Power Up' in both Trajectory SVG and Plan table."""
+    root_dir = Path(__file__).resolve().parents[1]
+    ec_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    for tok in (
+        "const isAxle = ev.provider === 'axle';",
+        "(isDown ? 'Axle Export' : 'Axle Import')",
+        "const flexLblLow = String(r.flex_label || '').toLowerCase();",
+        "if (flexLblLow.includes('axle')) winBadgeLabel = 'Axle Export';",
+        "if (flexLblLow.includes('axle')) winBadgeLabel = 'Axle Import';",
+        "<span>${this._escHtml(winBadgeLabel)}</span>",
+    ):
+        assert tok in ec_js, f"Missing {tok!r} in gridiq-energy-card.js"
